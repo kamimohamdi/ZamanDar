@@ -124,8 +124,11 @@ object XlsxWriter {
                         when (c.kind) {
                             XlsxWriter.Kind.NUMBER, XlsxWriter.Kind.MONEY -> {
                                 val num = raw.replace(",", "").replace("٬", "").toDoubleOrNull()
-                                if (num != null) sb.append("""<c r="$ref" s="3"><v>$num</v></c>""")
-                                else sb.append("""<c r="$ref" t="inlineStr"><is><t>${esc(raw)}</t></is></c>""")
+                                if (num != null) {
+                                    // عدد صحیح بدون «.0» نوشته می‌شود تا بازخوانی همان مقدار ورودی را بدهد
+                                    val plain = if (kotlin.math.abs(num - kotlin.math.round(num)) < 1e-9) kotlin.math.round(num).toLong().toString() else num.toString()
+                                    sb.append("""<c r="$ref" s="3"><v>$plain</v></c>""")
+                                } else sb.append("""<c r="$ref" t="inlineStr"><is><t>${esc(raw)}</t></is></c>""")
                             }
                             else -> sb.append("""<c r="$ref" t="inlineStr" s="2"><is><t xml:space="preserve">${esc(raw)}</t></is></c>""")
                         }

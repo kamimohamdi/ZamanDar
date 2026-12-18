@@ -21,9 +21,11 @@ object LedgerInsights {
         monthRange: LongRange
     ): List<LedgerSummary> = templates.sortedBy { it.sortOrder }.map { t ->
         val list = entries.filter { it.templateId == t.id }
+        // مبلغ ممکن است در فیلد `amount`، یا برای دفترهای تخصصی در `actual` / `cost` ذخیره شده باشد
         fun amountOf(e: Entry): Double = e.amount
-            ?: e.fields.firstOrNull { it.fieldId == "actual" }?.raw?.replace(",", "")?.toDoubleOrNull()
-            ?: e.fields.firstOrNull { it.fieldId == "cost" }?.raw?.replace(",", "")?.toDoubleOrNull()
+            ?: listOf("amount", "actual", "cost").firstNotNullOfOrNull { id ->
+                e.fields.firstOrNull { it.fieldId == id }?.raw?.replace(",", "")?.replace("٬", "")?.toDoubleOrNull()
+            }
             ?: 0.0
         val latest = list.maxByOrNull { it.dateEpochDay * 86_400_000L + it.createdMillis }
         LedgerSummary(

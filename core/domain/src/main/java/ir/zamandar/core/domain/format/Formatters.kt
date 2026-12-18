@@ -37,7 +37,8 @@ object Formatters {
         val rounded = kotlin.math.round(value)
         val text = if (kotlin.math.abs(value - rounded) < 1e-9) groupThousands(rounded.toLong())
         else String.format(Locale.US, "%,.2f", value)
-        return digits(text, persian)
+        // در ارقام فارسی از جداکننده هزارگان فارسی (٬) استفاده می‌شود
+        return digits(text, persian).let { if (persian) it.replace(',', '٬') else it }
     }
 
     fun formatMoney(value: Double, unit: String, persian: Boolean): String {
