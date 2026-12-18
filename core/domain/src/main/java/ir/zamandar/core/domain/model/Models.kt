@@ -1,0 +1,223 @@
+package ir.zamandar.core.domain.model
+
+import kotlinx.serialization.Serializable
+
+/* ------------------------------ سیستم تقویم ------------------------------ */
+
+@Serializable
+enum class CalendarSystem { JALALI, GREGORIAN }
+
+/* ------------------------------ انواع فیلد ------------------------------ */
+
+/** نوع فیلدهای قابل استفاده در قالب‌های سفارشی و ستون‌های جدول */
+@Serializable
+enum class FieldType(val title: String) {
+    TEXT("متن کوتاه"),
+    LONG_TEXT("متن بلند"),
+    NUMBER("عدد"),
+    MONEY("مبلغ"),
+    PERCENT("درصد"),
+    DATE("تاریخ"),
+    BOOLEAN("بله / خیر"),
+    SELECT("انتخاب از فهرست"),
+    FORMULA("فرمول ساده")
+}
+
+/** تعریف یک فیلد در قالب */
+@Serializable
+data class FieldDef(
+    val id: String,
+    val label: String,
+    val type: FieldType = FieldType.TEXT,
+    val unit: String = "",
+    val options: List<String> = emptyList(),
+    val formula: String = "",
+    val required: Boolean = false,
+    val hint: String = ""
+)
+
+/** مقدار ثبت‌شده برای یک فیلد — همه مقادیر به صورت رشته ذخیره می‌شوند و نوعشان از تعریف فیلد می‌آید */
+@Serializable
+data class FieldValue(val fieldId: String, val raw: String)
+
+/* ------------------------------ قالب / دفتر ------------------------------ */
+
+/**
+ * قالب قابل استفاده مجدد؛ یک بار ساخته می‌شود و ده‌ها «زمان‌دار» تاریخ‌دار در آن ثبت می‌شود.
+ * قالب‌های آماده (دفاتر) هم از همین ساختار استفاده می‌کنند تا موتور مشترک باشد.
+ */
+@Serializable
+data class Template(
+    val id: String,
+    val name: String,
+    val icon: String = "notebook",
+    val colorHex: String = "#6C5CE7",
+    val description: String = "",
+    val fields: List<FieldDef> = emptyList(),
+    val isBuiltIn: Boolean = false,
+    val sortOrder: Int = 0
+)
+
+/* ------------------------------ زمان‌دار ------------------------------ */
+
+@Serializable
+enum class Recurrence(val title: String) {
+    NONE("بدون تکرار"), DAILY("روزانه"), WEEKLY("هفتگی"), MONTHLY("ماهانه"), YEARLY("سالانه")
+}
+
+@Serializable
+data class ChecklistItem(val text: String, val done: Boolean = false)
+
+@Serializable
+data class TableColumn(
+    val label: String,
+    val type: FieldType = FieldType.TEXT,
+    val unit: String = "",
+    val formula: String = "",
+    val options: List<String> = emptyList()
+)
+
+/** جدول اکسل‌مانند داخل یک زمان‌دار: ستون‌های نوع‌دار و ردیف‌ها */
+@Serializable
+data class TableData(
+    val columns: List<TableColumn> = emptyList(),
+    val rows: List<List<String>> = emptyList()
+)
+
+@Serializable
+enum class ListMode { NONE, CHECKLIST, TABLE }
+
+@Serializable
+data class Attachment(
+    val name: String,
+    val storedPath: String,
+    val mime: String,
+    val kind: String // image | video | file
+)
+
+/**
+ * قلب برنامه: یک «زمان‌دار» = یک ثبت تاریخ‌دار قابل استفاده مجدد.
+ * فقط نام، آیکون، رنگ و تاریخ اجباری‌اند؛ باقی بخش‌ها اختیاری‌اند.
+ */
+@Serializable
+data class Entry(
+    val id: String,
+    val templateId: String? = null,
+    val title: String,
+    val icon: String = "note",
+    val colorHex: String = "#6C5CE7",
+    val dateEpochDay: Long,
+    val createdMillis: Long = 0,
+    val updatedMillis: Long = 0,
+    val shortText: String = "",
+    val richText: String = "",
+    val amount: Double? = null,
+    val unit: String = "",
+    val listMode: ListMode = ListMode.NONE,
+    val checklist: List<ChecklistItem> = emptyList(),
+    val table: TableData = TableData(),
+    val tags: List<String> = emptyList(),
+    val category: String = "",
+    val attachments: List<Attachment> = emptyList(),
+    val linkedEntryId: String? = null,
+    val reminderAtMillis: Long? = null,
+    val recurrence: Recurrence = Recurrence.NONE,
+    val reminderDone: Boolean = false,
+    val pinned: Boolean = false,
+    val done: Boolean = false,
+    val fields: List<FieldValue> = emptyList()
+) {
+    /** متن قابل جست‌وجو شامل متن‌ها، برچسب‌ها، دسته و مقادیر فیلدها */
+    fun searchableText(): String = buildString {
+        append(title).append(' ').append(shortText).append(' ').append(richText).append(' ')
+        append(tags.joinToString(" ")).append(' ').append(category).append(' ')
+        append(fields.joinToString(" ") { it.raw }).append(' ')
+        append(checklist.joinToString(" ") { it.text })
+    }
+}
+
+/* ------------------------------ گاوصندوق ------------------------------ */
+
+@Serializable
+data class VaultItem(
+    val id: String,
+    val title: String,
+    val username: String = "",
+    val password: String = "", // فقط در حافظه؛ در پایگاه داده رمزنگاری‌شده ذخیره می‌شود
+    val url: String = "",
+    val notes: String = "",
+    val category: String = "عمومی", // دسته «بحرانی» برای رمزهای بانکی
+    val favorite: Boolean = false,
+    val createdMillis: Long = 0,
+    val updatedMillis: Long = 0
+)
+
+/* ------------------------------ تنظیمات ------------------------------ */
+
+@Serializable
+enum class ThemeMode(val title: String) { SYSTEM("هماهنگ با سیستم"), LIGHT("روشن"), DARK("تیره") }
+
+@Serializable
+enum class GlassQuality(val title: String, val description: String) {
+    FULL("کامل", "شیدر AGSL و بلور واقعی — اندروید ۱۳ به بالا"),
+    BALANCED("متعادل", "شفافیت نرم و سریع برای بیشتر گوشی‌ها"),
+    LIGHT("سبک", "کمترین مصرف منابع و بیشترین خوانایی")
+}
+
+@Serializable
+enum class AppLanguage(val title: String) { FA("فارسی"), EN("English") }
+
+/**
+ * همه تنظیمات ظاهری و رفتاری. مقادیر پیش‌فرض همان چیزی است که کاربر تأیید کرده است:
+ * فارسی RTL، تقویم شمسی، فونت وزیرمتن، شیشه متعادل.
+ */
+@Serializable
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accentArgb: Long = 0xFF6C5CE7,
+    val tintArgb: Long = 0xFFFFFFFF,
+    val glassAlpha: Float = 0.55f,
+    val backgroundStyle: Int = 0, // 0: بنفش-آبی، 1: غروب، 2: اقیانوس، 3: سبز زمرد
+    val cornerRadiusDp: Float = 28f,
+    val spacingScale: Float = 1f,
+    val iconSizeDp: Float = 24f,
+    val fontScale: Float = 1f,
+    val navHeightDp: Float = 68f,
+    val hapticEnabled: Boolean = true,
+    val animationSpeed: Float = 1f,
+    val glassQuality: GlassQuality = GlassQuality.BALANCED,
+    val reduceMotion: Boolean = false,
+    val reduceTransparency: Boolean = false,
+    val showPersianDigits: Boolean = true,
+    val persianFont: String = "وزیرمتن",
+    val latinFont: String = "Inter",
+    val calendarSystem: CalendarSystem = CalendarSystem.JALALI,
+    val timeFormat24h: Boolean = true,
+    val language: AppLanguage = AppLanguage.FA,
+    val firstRunCompleted: Boolean = false,
+    val autoBackup: Boolean = false,
+    val autoBackupFolderUri: String = "",
+    val driveBackupEnabled: Boolean = false
+)
+
+/* ------------------------------ یادآور / اعلان ------------------------------ */
+
+@Serializable
+data class ReminderEvent(
+    val entryId: String,
+    val title: String,
+    val triggerAtMillis: Long,
+    val recurrence: Recurrence
+)
+
+/* ------------------------------ پشتیبان ------------------------------ */
+
+@Serializable
+data class BackupPayload(
+    val formatVersion: Int = 1,
+    val exportedAtMillis: Long = 0,
+    val entries: List<Entry> = emptyList(),
+    val templates: List<Template> = emptyList(),
+    val settings: AppSettings = AppSettings(),
+    val vaultItemsEncrypted: String = "" // گاوصندوق هرگز بدون رمز اصلی داخل پشتیبان نمی‌رود
+)

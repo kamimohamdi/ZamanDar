@@ -1,0 +1,123 @@
+package ir.zamandar.app
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import ir.zamandar.app.notifications.ReminderNotifier
+import ir.zamandar.core.data.repo.EntryRepository
+import ir.zamandar.core.data.repo.SettingsRepository
+import ir.zamandar.core.data.repo.TemplateRepository
+import ir.zamandar.core.data.repo.VaultRepository
+import ir.zamandar.core.domain.model.AppSettings
+import ir.zamandar.core.domain.model.BuiltInTemplates
+import ir.zamandar.core.domain.model.Entry
+import ir.zamandar.core.domain.model.Template
+import ir.zamandar.core.domain.model.VaultItem
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/**
+ * مدل نمایش اصلی برنامه: تنها منبع حقیقت برای داده‌های مشترک بین صفحه‌ها.
+ * جریان‌ها از مخازن می‌آیند و رویدادهای کاربر فقط از طریق متدهای این کلاس تغییر داده می‌دهند (UDF).
+ */
+class ZamanViewModel(app: Application) : AndroidViewModel(app) {
+    val entriesRepo = EntryRepository(app)
+    val templatesRepo = TemplateRepository(app)
+    val settingsRepo = SettingsRepository(app)
+    val vaultRepo = VaultRepository(app)
+
+    val entries: StateFlow<List<Entry>> = entriesRepo.entries
+    val templates: StateFlow<List<Template>> = templatesRepo.templates
+    val vaultItems = vaultRepo.items
+    val settings: StateFlow<AppSettings> = settingsRepo.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    private var initialized = false
+
+    /** بارگذاری اولیه داده‌ها از پایگاه داده رمزنگاری‌شده */
+    fun initialize() {
+        if (initialized) return
+        initialized = true
+        viewModelScope.launch {
+            runCatching {
+                entriesRepo.refresh()
+                templatesRepo.refresh()
+                vaultRepo.refresh()
+                ReminderNotifier.ensureChannel(getApplication())
+            }
+        }
+    }
+
+    /** ذخیره رکورد و همگام‌سازی زنگ یادآور آن در AlarmManager */
+    fun saveEntry(entry: Entry, onDone: () -> Unit = {}) = viewModelScope.launch {
+        runCatching {
+            val existing = entries.value.firstOrNull { it.id == entry.id }
+            val merged = entry.copy(pinned = entry.pinned, done = entry.done)
+            // اگر زمان یادآور تغییر نکرده بود، وضعیت reminderDone قبلی حفظ می‌شود
+            val toSave = if (existing != null && existing.reminderAtMillis == merged.reminderAtMillis) merged.copy(reminderDone = existing.reminderDone) else merged
+            entriesRepo.upsert(toSave)
+            ReminderNotifier.cancel(getApplication(), entry.id)
+            val at = toSave.reminderAtMillis
+            if (at != null && at > System.currentTimeMillis() && !toSave.reminderDone && !toSave.done) {
+                ReminderNotifier.schedule(getApplication(), toSave.id, toSave.title, at)
+            }
+            if (toSave.reminderAtMillis != null && !toSave.reminderDone && !toSave.done && (toSave.reminderAtMillis ?: 0) <= System.currentTimeMillis()) {
+                // یادآور در گذشته ساخته شد؛ برای جلوگیری از زنگ فوری، آن را انجام‌شده حساب نمی‌کنیم و فقط زمان‌بندی نمی‌کنیم
+            }
+        }
+        onDone()
+    }
+
+    fun deleteEntry(id: String) = viewModelScope.launch {
+        runCatching {
+            ReminderNotifier.cancel(getApplication(), id)
+            entriesRepo.delete(id)
+        }
+    }
+
+    fun togglePin(entry: Entry) = saveEntry(entry.copy(pinned = !entry.pinned))
+
+    fun toggleDone(entry: Entry) = saveEntry(entry.copy(done = !entry.done))
+
+    /** علامت‌زدن یادآور به‌عنوان انجام‌شده و لغو زنگ بعدی */
+    fun markReminderDone(entry: Entry) = viewModelScope.launch {
+        runCatching {
+            ReminderNotifier.cancel(getApplication(), entry.id)
+            entriesRepo.upsert(entry.copy(reminderDone = !entry.reminderDone))
+        }
+    }
+
+    /** به تعویق انداختن یادآور: زمان جدید = حالا + مدت داده‌شده */
+    fun snoozeReminder(entry: Entry, delayMillis: Long) = viewModelScope.launch {
+        runCatching {
+            val next = System.currentTimeMillis() + delayMillis
+            val updated = entry.copy(reminderAtMillis = next, reminderDone = false, done = false)
+            entriesRepo.upsert(updated)
+            ReminderNotifier.schedule(getApplication(), entry.id, entry.title, next)
+        }
+    }
+
+    fun saveTemplate(template: Template) = viewModelScope.launch { runCatching { templatesRepo.save(template) } }
+
+    fun deleteTemplate(id: String) = viewModelScope.launch { runCatching { templatesRepo.delete(id) } }
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) = viewModelScope.launch { settingsRepo.update(transform) }
+
+    /* ------------------------------ گاوصندوق ------------------------------ */
+
+    fun saveVaultItem(item: VaultItem) = viewModelScope.launch { runCatching { vaultRepo.save(item) } }
+
+    fun deleteVaultItem(id: String) = viewModelScope.launch { runCatching { vaultRepo.delete(id) } }
+
+    /* ------------------------------ پشتیبان ------------------------------ */
+
+    fun replaceEntries(list: List<Entry>) = viewModelScope.launch { runCatching { entriesRepo.replaceAll(list) } }
+
+    fun replaceTemplates(list: List<Template>) = viewModelScope.launch {
+        runCatching {
+            list.forEach { templatesRepo.save(it) }
+            templatesRepo.refresh()
+        }
+    }
+}
