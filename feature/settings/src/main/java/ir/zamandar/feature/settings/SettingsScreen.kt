@@ -90,7 +90,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier,
     exactAlarmAllowed: Boolean = true,
-    currentVersion: String = "1.1.0",
+    currentVersion: String = "1.1.1",
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onRequestExactAlarm: (() -> Unit)? = null
 ) {
@@ -293,11 +293,20 @@ private fun RemindersTab(
                         Text(if (notificationsAllowed) "اعلان‌ها فعال است" else "اعلان‌ها خاموش است", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (notificationsAllowed) tokens.accent else MaterialTheme.colorScheme.error)
                         Text(if (notificationsAllowed) "زمان‌دار می‌تواند زنگ یادآورها را نشان دهد." else "برای رسیدن زنگ یادآورها باید اعلان‌ها را روشن کنی.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = notificationsAllowed, onCheckedChange = { onRequestNotifications() })
+                    // روشن‌کردن: پنجره مجوز را باز کن؛ خاموش‌کردن از داخل برنامه ممکن نیست و باید از تنظیمات سیستم انجام شود.
+                    Switch(checked = notificationsAllowed, onCheckedChange = { wantOn ->
+                        if (wantOn) {
+                            onRequestNotifications()
+                        } else if (onOpenSystemNotificationSettings != null) {
+                            onOpenSystemNotificationSettings()
+                        } else {
+                            onRequestNotifications()
+                        }
+                    })
                 }
                 Spacer(Modifier.height(6.dp))
                 if (onOpenSystemNotificationSettings != null) {
-                    SettingsActionRow("باز کردن تنظیمات اعلان‌های SYSTEM", "اگر اعلان‌ها مسدود شده‌اند از این‌جا روشن کن") { onOpenSystemNotificationSettings() }
+                    SettingsActionRow("باز کردن تنظیمات اعلان‌های سیستم", "اگر اعلان‌ها مسدود شده‌اند از این‌جا روشن کن") { onOpenSystemNotificationSettings() }
                 }
             }
         }
@@ -308,7 +317,8 @@ private fun RemindersTab(
                         Text(if (exactAlarmAllowed) "زنگ دقیق مجاز است" else "زنگ دقیق نیاز به اجازه دارد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (exactAlarmAllowed) tokens.accent else MaterialTheme.colorScheme.error)
                         Text(if (exactAlarmAllowed) "برای یادآورها از AlarmManager.setExactAndAllowWhileIdle استفاده می‌شود." else "بدون این اجازه زنگ‌ها ممکن است با تأخیر چند دقیقه‌ای برسند.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = exactAlarmAllowed, onCheckedChange = { if (!exactAlarmAllowed) onRequestExactAlarm?.invoke() else onRequestExactAlarm?.invoke() })
+                    // زنگ دقیق فقط با مجوز سیستم قابل تغییر است؛ هر دو حالت پنجره مجوز/تنظیمات را باز می‌کنند.
+                    Switch(checked = exactAlarmAllowed, onCheckedChange = { _ -> onRequestExactAlarm?.invoke() })
                 }
                 if (!exactAlarmAllowed) {
                     Spacer(Modifier.height(6.dp))
@@ -606,7 +616,8 @@ private fun fetchLatestRelease(): Result<UpdateInfo?> = runCatching {
                 val a = assets.getJSONObject(i)
                 val name: String = a.optString("name", "")
                 if (name.endsWith(".apk", ignoreCase = true) && !name.contains("debug", ignoreCase = true)) {
-                    apk = a.optString("browser_download_url", null); break
+                    val downloadUrl: String = a.optString("browser_download_url", "")
+                    if (downloadUrl.isNotBlank()) { apk = downloadUrl; break }
                 }
             }
         }

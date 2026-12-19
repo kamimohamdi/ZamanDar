@@ -20,8 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -115,7 +115,7 @@ fun CalendarScreen(
         ) {
             Column(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                    SquareIconButton(onClick = { shift(-1) }) { Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "ماه قبل", tint = MaterialTheme.colorScheme.onSurface) }
+                    SquareIconButton(onClick = { shift(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "ماه قبل", tint = MaterialTheme.colorScheme.onSurface) }
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = Formatters.digits("${PersianCalendar.jalaliMonthName(month)}", persianDigits),
@@ -130,7 +130,7 @@ fun CalendarScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    SquareIconButton(onClick = { shift(1) }) { Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "ماه بعد", tint = MaterialTheme.colorScheme.onSurface) }
+                    SquareIconButton(onClick = { shift(1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "ماه بعد", tint = MaterialTheme.colorScheme.onSurface) }
                 }
                 Spacer(Modifier.height(10.dp))
                 // سرستون‌های روز هفته: شنبه تا جمعه

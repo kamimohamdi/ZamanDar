@@ -4,11 +4,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
@@ -75,10 +75,10 @@ object ZamanIcons {
         "notebook" -> Notebook
         "home" -> Icons.Filled.Home
         "work" -> Icons.Filled.Build
-        "school" -> Icons.Filled.List
+        "school" -> Icons.AutoMirrored.Filled.List
         "heart", "pills", "favorite" -> Icons.Filled.Favorite
         "food" -> Icons.Filled.ShoppingCart
-        "flight", "send" -> Icons.Filled.Send
+        "flight", "send" -> Icons.AutoMirrored.Filled.Send
         "gift" -> Icons.Filled.ThumbUp
         "phone" -> Icons.Filled.Phone
         "flag" -> Icons.Filled.Star

@@ -441,15 +441,13 @@ fun BackupScreen(
                                     tint = Color(0xFFD9534F),
                                     onClick = {
                                         if (busy) return@GlassPill
-                                        val old = folderUri
+                                        val old = folderUri ?: return@GlassPill
                                         vm.updateSettings { it.copy(autoBackupFolderUri = "") }
-                                        if (old != null) {
-                                            runCatching {
-                                                context.contentResolver.releasePersistableUriPermission(
-                                                    old,
-                                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                                                )
-                                            }
+                                        runCatching {
+                                            context.contentResolver.releasePersistableUriPermission(
+                                                old,
+                                                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                            )
                                         }
                                         report("انتخاب پوشه حذف شد.", false)
                                     }

@@ -395,12 +395,13 @@ fun EntryCard(
                         Spacer(Modifier.width(4.dp))
                     }
                     // حذف مستقیم از روی کارت؛ پس از تأیید در دیالوگ، همراه زنگ و پیوست‌ها پاک می‌شود
-                    IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
+                    // ناحیه لمسی ۳۶dp تا هم در ارتفاع ردیف جا شود و هم انگشت راحت بزند؛ کلیک آن توسط کلیک کارت بلعیده می‌شود
+                    IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
                         Icon(
                             Icons.Filled.Delete,
                             contentDescription = "حذف " + entry.title,
-                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.80f),
-                            modifier = Modifier.size(17.dp)
+                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
