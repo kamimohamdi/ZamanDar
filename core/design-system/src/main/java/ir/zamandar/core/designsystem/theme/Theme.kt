@@ -7,6 +7,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -100,6 +101,39 @@ val AccentPalette = listOf(
     Color(0xFFE0A128), Color(0xFFD6538A), Color(0xFF1E9BB8), Color(0xFF8A63D2)
 )
 
+/** فونت‌های قابل انتخاب در تنظیمات؛ «وزیرمتن» همراه برنامه است و بقیه فونت‌های سیستمی اندروید */
+val AppFontOptions: List<Pair<String, String>> = listOf(
+    "وزیرمتن" to "وزیرمتن",
+    "سیستم" to "پیش‌فرض سیستم",
+    "سریف" to "سریف",
+    "مونو" to "مونو"
+)
+
+fun fontFamilyFor(id: String?): FontFamily = when (id) {
+    "سیستم", "system", "sans" -> FontFamily.SansSerif
+    "سریف", "serif" -> FontFamily.Serif
+    "مونو", "mono", "monospace" -> FontFamily.Monospace
+    else -> VazirmatnFamily
+}
+
+private fun Typography.withFamily(family: FontFamily): Typography = Typography(
+    displayLarge = displayLarge.copy(fontFamily = family),
+    displayMedium = displayMedium.copy(fontFamily = family),
+    displaySmall = displaySmall.copy(fontFamily = family),
+    headlineLarge = headlineLarge.copy(fontFamily = family),
+    headlineMedium = headlineMedium.copy(fontFamily = family),
+    headlineSmall = headlineSmall.copy(fontFamily = family),
+    titleLarge = titleLarge.copy(fontFamily = family),
+    titleMedium = titleMedium.copy(fontFamily = family),
+    titleSmall = titleSmall.copy(fontFamily = family),
+    bodyLarge = bodyLarge.copy(fontFamily = family),
+    bodyMedium = bodyMedium.copy(fontFamily = family),
+    bodySmall = bodySmall.copy(fontFamily = family),
+    labelLarge = labelLarge.copy(fontFamily = family),
+    labelMedium = labelMedium.copy(fontFamily = family),
+    labelSmall = labelSmall.copy(fontFamily = family)
+)
+
 private val ZamanTypography = Typography(
     displayLarge = TextStyle(fontFamily = VazirmatnFamily, fontWeight = FontWeight.Bold, fontSize = 44.sp, lineHeight = 54.sp),
     displayMedium = TextStyle(fontFamily = VazirmatnFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 44.sp),
@@ -130,28 +164,37 @@ fun ZamanDarTheme(
     spacingScale: Float = 1f,
     fontScale: Float = 1f,
     reduceTransparency: Boolean = false,
+    fontFamily: FontFamily = VazirmatnFamily,
+    animationSpeed: Float = 1f,
+    reduceMotion: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val accent = Color(accentArgb)
     val scheme = if (darkTheme) darkScheme(accent) else lightScheme(accent)
-    val typography = if (fontScale == 1f) ZamanTypography else ZamanTypography.copy(
-        bodyLarge = ZamanTypography.bodyLarge.copy(fontSize = (16 * fontScale).sp, lineHeight = (28 * fontScale).sp),
-        bodyMedium = ZamanTypography.bodyMedium.copy(fontSize = (14 * fontScale).sp, lineHeight = (24 * fontScale).sp),
-        bodySmall = ZamanTypography.bodySmall.copy(fontSize = (12 * fontScale).sp, lineHeight = (20 * fontScale).sp),
-        titleLarge = ZamanTypography.titleLarge.copy(fontSize = (18 * fontScale).sp, lineHeight = (28 * fontScale).sp),
-        titleMedium = ZamanTypography.titleMedium.copy(fontSize = (16 * fontScale).sp, lineHeight = (26 * fontScale).sp),
-        headlineMedium = ZamanTypography.headlineMedium.copy(fontSize = (24 * fontScale).sp, lineHeight = (34 * fontScale).sp),
-        labelLarge = ZamanTypography.labelLarge.copy(fontSize = (14 * fontScale).sp, lineHeight = (20 * fontScale).sp),
-        labelMedium = ZamanTypography.labelMedium.copy(fontSize = (12 * fontScale).sp, lineHeight = (18 * fontScale).sp)
-    )
-    val tokens = GlassTokens(
-        accent = accent,
-        glassAlpha = glassAlpha,
-        cornerRadius = (cornerRadiusDp * spacingScale).dp,
-        reducedTransparency = reduceTransparency,
-        isDark = darkTheme
-    )
-    CompositionLocalProvider(LocalGlassTokens provides tokens) {
+    val typography = remember(fontFamily, fontScale) {
+        val base = ZamanTypography.withFamily(fontFamily)
+        if (fontScale == 1f) base else base.copy(
+            bodyLarge = base.bodyLarge.copy(fontSize = (16 * fontScale).sp, lineHeight = (28 * fontScale).sp),
+            bodyMedium = base.bodyMedium.copy(fontSize = (14 * fontScale).sp, lineHeight = (24 * fontScale).sp),
+            bodySmall = base.bodySmall.copy(fontSize = (12 * fontScale).sp, lineHeight = (20 * fontScale).sp),
+            titleLarge = base.titleLarge.copy(fontSize = (18 * fontScale).sp, lineHeight = (28 * fontScale).sp),
+            titleMedium = base.titleMedium.copy(fontSize = (16 * fontScale).sp, lineHeight = (26 * fontScale).sp),
+            headlineMedium = base.headlineMedium.copy(fontSize = (24 * fontScale).sp, lineHeight = (34 * fontScale).sp),
+            labelLarge = base.labelLarge.copy(fontSize = (14 * fontScale).sp, lineHeight = (20 * fontScale).sp),
+            labelMedium = base.labelMedium.copy(fontSize = (12 * fontScale).sp, lineHeight = (18 * fontScale).sp)
+        )
+    }
+    val tokens = remember(accent, glassAlpha, cornerRadiusDp, spacingScale, reduceTransparency, darkTheme) {
+        GlassTokens(
+            accent = accent,
+            glassAlpha = glassAlpha,
+            cornerRadius = (cornerRadiusDp * spacingScale).dp,
+            reducedTransparency = reduceTransparency,
+            isDark = darkTheme
+        )
+    }
+    val motion = remember(animationSpeed, reduceMotion) { MotionTokens(speed = animationSpeed, reduced = reduceMotion) }
+    CompositionLocalProvider(LocalGlassTokens provides tokens, LocalMotion provides motion) {
         MaterialTheme(colorScheme = scheme, typography = typography, content = content)
     }
 }

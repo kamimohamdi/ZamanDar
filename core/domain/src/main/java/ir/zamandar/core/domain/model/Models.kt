@@ -149,7 +149,13 @@ data class VaultItem(
     val category: String = "عمومی", // دسته «بحرانی» برای رمزهای بانکی
     val favorite: Boolean = false,
     val createdMillis: Long = 0,
-    val updatedMillis: Long = 0
+    val updatedMillis: Long = 0,
+    /**
+     * عکس‌ها و فیلم‌های پیوست این مورد.
+     * خود فایل‌ها در حافظه خصوصی برنامه (filesDir/vault) می‌مانند و فقط فهرست و نامشان
+     * به‌صورت رمزنگاری‌شده در ستون mediaEnc پایگاه داده ذخیره می‌شود.
+     */
+    val media: List<Attachment> = emptyList()
 )
 
 /* ------------------------------ تنظیمات ------------------------------ */

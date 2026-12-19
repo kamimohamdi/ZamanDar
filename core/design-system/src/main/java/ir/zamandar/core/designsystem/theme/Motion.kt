@@ -11,15 +11,16 @@ import androidx.compose.runtime.staticCompositionLocalOf
  * مقدار speed از تنظیمات کاربر می‌آید (۱ عادی) و در حالت «کاهش حرکت» صفر می‌شود.
  */
 data class MotionTokens(val speed: Float = 1f, val reduced: Boolean = false) {
-    private fun scaled(ms: Int): Int = if (reduced) 0 else (ms / speed.coerceAtLeast(0.25f)).toInt().coerceAtLeast(1)
+    fun scaled(ms: Int): Int = if (reduced) 0 else (ms / speed.coerceAtLeast(0.25f)).toInt().coerceAtLeast(1)
 
     fun <T> micro(): FiniteAnimationSpec<T> = tween(scaled(180))
     fun <T> page(): FiniteAnimationSpec<T> = tween(scaled(360))
-    fun <T> springy(): FiniteAnimationSpec<T> = spring(
+    fun <T> springy(): FiniteAnimationSpec<T> = if (reduced) tween(0) else spring(
         dampingRatio = Spring.DampingRatioMediumBouncy,
         stiffness = Spring.StiffnessMediumLow
     )
     val pressScale: Float = if (reduced) 1f else 0.96f
+    val navScale: Float = if (reduced) 1f else 1.16f
 }
 
 val LocalMotion = staticCompositionLocalOf { MotionTokens() }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * مدل نمایش اصلی برنامه: تنها منبع حقیقت برای داده‌های مشترک بین صفحه‌ها.
@@ -46,6 +47,20 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
                 vaultRepo.refresh()
                 ReminderNotifier.ensureChannel(getApplication())
             }
+            // پس از بارگذاری، همه زنگ‌ها با وضعیت واقعی داده‌ها هم‌گام می‌شوند تا زنگ جامانده یا کهنه نماند.
+            refreshReminderAlarms()
+        }
+    }
+
+    /**
+     * هم‌گام‌سازی زنگ‌ها با فهرست فعلی زمان‌دارها (بدون suspend).
+     * در ON_RESUME هم صدا زده می‌شود تا پس از بازگشت از تنظیمات مجوز اعلان/زنگ دقیق، زنگ‌ها فوراً
+     * با حالت دقیق دوباره ثبت شوند.
+     */
+    fun refreshReminderAlarms() {
+        runCatching {
+            ReminderNotifier.ensureChannel(getApplication())
+            ReminderNotifier.resync(getApplication(), entries.value)
         }
     }
 
@@ -59,11 +74,11 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
             entriesRepo.upsert(toSave)
             ReminderNotifier.cancel(getApplication(), entry.id)
             val at = toSave.reminderAtMillis
-            if (at != null && at > System.currentTimeMillis() && !toSave.reminderDone && !toSave.done) {
-                ReminderNotifier.schedule(getApplication(), toSave.id, toSave.title, at)
-            }
-            if (toSave.reminderAtMillis != null && !toSave.reminderDone && !toSave.done && (toSave.reminderAtMillis ?: 0) <= System.currentTimeMillis()) {
-                // یادآور در گذشته ساخته شد؛ برای جلوگیری از زنگ فوری، آن را انجام‌شده حساب نمی‌کنیم و فقط زمان‌بندی نمی‌کنیم
+            val now = System.currentTimeMillis()
+            if (at != null && !toSave.reminderDone && !toSave.done) {
+                // زمان آینده همان زمان است؛ زمان گذشته با تکرار به رخداد بعدی منتقل می‌شود
+                val next = ReminderNotifier.nextTrigger(toSave, now)
+                if (next != null) ReminderNotifier.schedule(getApplication(), toSave.id, toSave.title, next)
             }
         }
         onDone()
@@ -72,7 +87,25 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteEntry(id: String) = viewModelScope.launch {
         runCatching {
             ReminderNotifier.cancel(getApplication(), id)
+            ReminderNotifier.dismiss(getApplication(), id)
+            val localPaths = entries.value.firstOrNull { it.id == id }?.attachments?.map { it.storedPath }.orEmpty()
             entriesRepo.delete(id)
+            deleteLocalAttachments(localPaths)
+        }
+    }
+
+    /** حذف فایل‌های پیوست فقط اگر داخل پوشه اختصاصی برنامه (filesDir) باشند */
+    private fun deleteLocalAttachments(paths: List<String>) {
+        val base = getApplication<Application>().filesDir.absoluteFile
+        for (path in paths) {
+            runCatching {
+                if (path.isBlank()) return@runCatching
+                val file = File(path).absoluteFile
+                val canonical = file.canonicalPath
+                val basePath = base.canonicalPath + File.separator
+                // فقط مسیرهای واقعاً داخل filesDir حذف می‌شوند؛ مسیرهای بیرونی دست‌نخورده می‌مانند
+                if (canonical.startsWith(basePath) && file.isFile) file.delete()
+            }
         }
     }
 
@@ -94,6 +127,7 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
             val next = System.currentTimeMillis() + delayMillis
             val updated = entry.copy(reminderAtMillis = next, reminderDone = false, done = false)
             entriesRepo.upsert(updated)
+            ReminderNotifier.cancel(getApplication(), entry.id)
             ReminderNotifier.schedule(getApplication(), entry.id, entry.title, next)
         }
     }
@@ -112,7 +146,11 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ------------------------------ پشتیبان ------------------------------ */
 
-    fun replaceEntries(list: List<Entry>) = viewModelScope.launch { runCatching { entriesRepo.replaceAll(list) } }
+    fun replaceEntries(list: List<Entry>) = viewModelScope.launch {
+        runCatching { entriesRepo.replaceAll(list) }
+        // پس از بازیابی پشتیبان، زنگ‌ها با داده‌های تازه هم‌گام می‌شوند
+        refreshReminderAlarms()
+    }
 
     fun replaceTemplates(list: List<Template>) = viewModelScope.launch {
         runCatching {

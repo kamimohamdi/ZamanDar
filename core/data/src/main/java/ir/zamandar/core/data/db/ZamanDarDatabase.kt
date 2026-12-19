@@ -11,7 +11,7 @@ import net.zetetic.database.sqlcipher.SQLiteOpenHelper
  */
 object ZamanDarDatabase {
     const val DB_NAME = "zamandar.db"
-    const val DB_VERSION = 4
+    const val DB_VERSION = 5
 
     private var helper: Helper? = null
 
@@ -64,9 +64,30 @@ object ZamanDarDatabase {
         db.rawExecSQL("CREATE INDEX IF NOT EXISTS idx_entries_template ON entries(templateId)")
         db.rawExecSQL("CREATE INDEX IF NOT EXISTS idx_entries_reminder ON entries(reminderAtMillis)")
         db.rawExecSQL("CREATE TABLE IF NOT EXISTS templates (id TEXT PRIMARY KEY, name TEXT NOT NULL, icon TEXT, colorHex TEXT, description TEXT, fields TEXT, isBuiltIn INTEGER DEFAULT 0, sortOrder INTEGER DEFAULT 0)")
-        db.rawExecSQL("CREATE TABLE IF NOT EXISTS vault_items (id TEXT PRIMARY KEY, title TEXT NOT NULL, username TEXT, passwordEnc TEXT, url TEXT, notes TEXT, category TEXT, favorite INTEGER DEFAULT 0, createdMillis INTEGER, updatedMillis INTEGER)")
+        db.rawExecSQL("CREATE TABLE IF NOT EXISTS vault_items (id TEXT PRIMARY KEY, title TEXT NOT NULL, username TEXT, passwordEnc TEXT, url TEXT, notes TEXT, category TEXT, favorite INTEGER DEFAULT 0, createdMillis INTEGER, updatedMillis INTEGER, mediaEnc TEXT NOT NULL DEFAULT '')")
+        // نسخه ۵: ستون mediaEnc برای فهرست رمزنگاری‌شده عکس‌ها و فیلم‌های گاوصندوق.
+        // روی پایگاه داده‌های قدیمی که جدولشان بدون این ستون ساخته شده، یک‌بار و به‌صورت idempotent اضافه می‌شود.
+        ensureColumn(db, "vault_items", "mediaEnc", "TEXT NOT NULL DEFAULT ''")
         db.rawExecSQL("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         db.rawExecSQL("CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, entryId TEXT, name TEXT, storedPath TEXT, mime TEXT, kind TEXT, createdMillis INTEGER)")
         db.rawExecSQL("CREATE TABLE IF NOT EXISTS reminder_events (id INTEGER PRIMARY KEY AUTOINCREMENT, entryId TEXT, triggerAtMillis INTEGER, firedAtMillis INTEGER)")
+    }
+
+    /**
+     * افزودن idempotent یک ستون در صورت نبودنش (برای ارتقای پایگاه داده‌های نصب‌شده قبلی).
+     * خطای «ستون تکراری» یا هر خطای دیگر نادیده گرفته می‌شود تا باز شدن پایگاه داده هرگز نشکند.
+     */
+    private fun ensureColumn(db: SQLiteDatabase, table: String, column: String, definition: String) {
+        var exists = false
+        runCatching {
+            db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+                val nameIdx = c.getColumnIndex("name")
+                while (c.moveToNext()) {
+                    if (nameIdx >= 0 && c.getString(nameIdx) == column) { exists = true; break }
+                }
+            }
+        }
+        if (exists) return
+        runCatching { db.rawExecSQL("ALTER TABLE $table ADD COLUMN $column $definition") }
     }
 }

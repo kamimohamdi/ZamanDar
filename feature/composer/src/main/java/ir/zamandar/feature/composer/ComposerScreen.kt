@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,19 +34,26 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -86,7 +94,8 @@ fun ComposerSheet(
     onDismiss: () -> Unit,
     templates: List<Template> = emptyList(),
     onPickTemplate: (Template) -> Unit = {},
-    persianDigits: Boolean = true
+    persianDigits: Boolean = true,
+    onDelete: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -98,7 +107,7 @@ fun ComposerSheet(
             Box(Modifier.padding(vertical = 10.dp).size(width = 44.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)))
         }
     ) {
-        ComposerContent(state, onChange, onSave, onDismiss, templates, onPickTemplate, persianDigits)
+        ComposerContent(state, onChange, onSave, onDismiss, templates, onPickTemplate, persianDigits, onDelete)
     }
 }
 
@@ -112,8 +121,12 @@ fun ComposerContent(
     onDismiss: () -> Unit,
     templates: List<Template> = emptyList(),
     onPickTemplate: (Template) -> Unit = {},
-    persianDigits: Boolean = true
+    persianDigits: Boolean = true,
+    onDelete: (() -> Unit)? = null
 ) {
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showCalendar by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -130,6 +143,12 @@ fun ComposerContent(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
+            if (state.isEditing && onDelete != null) {
+                GlassIconButtonSmall(onClick = { showDeleteConfirm = true }, contentDescription = "حذف زمان‌دار") {
+                    Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+            }
             GlassIconButtonSmall(onClick = onDismiss, contentDescription = "بستن") {
                 Icon(Icons.Filled.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
@@ -207,7 +226,8 @@ fun ComposerContent(
         DateSelector(
             epochDay = state.dateEpochDay,
             persianDigits = persianDigits,
-            onPick = { onChange(state.copy(dateEpochDay = it)) }
+            onPick = { onChange(state.copy(dateEpochDay = it)) },
+            onOpenCalendar = { showCalendar = true }
         )
         Spacer(Modifier.height(14.dp))
 
@@ -268,12 +288,7 @@ fun ComposerContent(
             Spacer(Modifier.height(10.dp))
         }
         if (state.sections.attachments) {
-            SectionLabel("پیوست‌ها")
-            Text(
-                "برای افزودن عکس یا فایل، بعد از ذخیره از صفحه جزئیات زمان‌دار استفاده کن.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            AttachmentsEditor(state = state, onChange = onChange, persianDigits = persianDigits)
             Spacer(Modifier.height(10.dp))
         }
         if (state.sections.reminder) {
@@ -304,6 +319,39 @@ fun ComposerContent(
             )
         }
         Spacer(Modifier.height(8.dp))
+    }
+
+    if (showDeleteConfirm && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("حذف زمان‌دار؟", fontWeight = FontWeight.Bold) },
+            text = { Text("«${state.title}» برای همیشه حذف می‌شود و این کار برگشت‌پذیر نیست.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    onDelete()
+                }) {
+                    Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("انصراف", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
+    if (showCalendar) {
+        JalaliDatePickerDialog(
+            selectedEpochDay = state.dateEpochDay,
+            persianDigits = persianDigits,
+            onPick = { picked ->
+                onChange(state.copy(dateEpochDay = picked))
+                showCalendar = false
+            },
+            onDismiss = { showCalendar = false }
+        )
     }
 }
 
@@ -385,29 +433,58 @@ private fun SectionToggle(label: String, checked: Boolean, onChecked: (Boolean) 
 }
 
 @Composable
-private fun DateSelector(epochDay: Long, persianDigits: Boolean, onPick: (Long) -> Unit) {
+private fun DateSelector(
+    epochDay: Long,
+    persianDigits: Boolean,
+    onPick: (Long) -> Unit,
+    onOpenCalendar: () -> Unit
+) {
     val today = PersianCalendar.todayEpochDay()
     val (jy, jm, jd) = PersianCalendar.epochDayToJalali(epochDay)
-    val jalaliText = Formatters.digits("$jd ${PersianCalendar.jalaliMonthName(jm)} $jy", persianDigits)
     val gregorianText = Formatters.formatDate(epochDay, CalendarSystem.GREGORIAN, persianDigits)
     val weekday = PersianCalendar.weekdayNames[PersianCalendar.persianWeekdayIndex(epochDay)]
+    val tokens = LocalGlassTokens.current
     GlassCard(cornerRadius = 20.dp, contentPadding = PaddingValues(12.dp)) {
         Column(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.DateRange, contentDescription = null, tint = LocalGlassTokens.current.accent, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenCalendar)
+                    .semantics { contentDescription = "انتخاب تاریخ از تقویم" }
+                    .padding(4.dp)
+            ) {
+                Box(
+                    Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(tokens.accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.DateRange, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(formattersDate(epochDay, persianDigits), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    Text("$weekday · $jalaliText · $gregorianText", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        Formatters.digits("$jd ${PersianCalendar.jalaliMonthName(jm)} $jy", persianDigits),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        "$weekday · $gregorianText میلادی",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StepButton("−") { onPick(epochDay - 1) }
-                    Spacer(Modifier.width(6.dp))
-                    StepButton("+") { onPick(epochDay + 1) }
-                }
+                Text(
+                    "انتخاب از تقویم",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.accent,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(max = 72.dp)
+                )
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("دیروز" to today - 1, "امروز" to today, "فردا" to today + 1).forEach { (label, day) ->
                     GlassPill(selected = epochDay == day, onClick = { onPick(day) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                         Text(label, style = MaterialTheme.typography.labelMedium, color = if (epochDay == day) Color.White else MaterialTheme.colorScheme.onSurface)
@@ -416,20 +493,6 @@ private fun DateSelector(epochDay: Long, persianDigits: Boolean, onPick: (Long) 
             }
         }
     }
-}
-
-private fun formattersDate(epochDay: Long, persianDigits: Boolean): String {
-    val (_, jm, jd) = PersianCalendar.epochDayToJalali(epochDay)
-    val weekday = PersianCalendar.weekdayNames[PersianCalendar.persianWeekdayIndex(epochDay)]
-    return "$weekday ${Formatters.digits(jd.toString(), persianDigits)} ${PersianCalendar.jalaliMonthName(jm)}"
-}
-
-@Composable
-private fun StepButton(label: String, onClick: () -> Unit) {
-    Box(
-        Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(LocalGlassTokens.current.accent.copy(alpha = 0.14f)).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) { Text(label, color = LocalGlassTokens.current.accent, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
 }
 
 /* ----------------------------- پیش‌نمایش زنده ----------------------------- */
@@ -621,19 +684,29 @@ private fun ReminderEditor(state: ComposerState, onChange: (ComposerState) -> Un
             }
             Spacer(Modifier.height(8.dp))
             if (millis != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("ساعت", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    StepButton("−") { setTime(hour - 1, minute) }
-                    Text(Formatters.digits("%02d".format(hour), persianDigits), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-                    StepButton("+") { setTime(hour + 1, minute) }
-                    Spacer(Modifier.width(8.dp))
-                    Text("دقیقه", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    StepButton("−") { setTime(hour, minute - 5) }
-                    Text(Formatters.digits("%02d".format(minute), persianDigits), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-                    StepButton("+") { setTime(hour, minute + 5) }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TimeStepper(
+                        label = "ساعت",
+                        value = Formatters.digits("%02d".format(hour), persianDigits),
+                        onMinus = { setTime(hour - 1, minute) },
+                        onPlus = { setTime(hour + 1, minute) },
+                        minusDescription = "یک ساعت کمتر",
+                        plusDescription = "یک ساعت بیشتر"
+                    )
+                    TimeStepper(
+                        label = "دقیقه",
+                        value = Formatters.digits("%02d".format(minute), persianDigits),
+                        onMinus = { setTime(hour, minute - 5) },
+                        onPlus = { setTime(hour, minute + 5) },
+                        minusDescription = "پنج دقیقه کمتر",
+                        plusDescription = "پنج دقیقه بیشتر"
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Recurrence.entries.forEach { r ->
                         GlassPill(selected = state.recurrence == r, onClick = { onChange(state.copy(recurrence = r)) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                             Text(r.title, style = MaterialTheme.typography.labelSmall, color = if (state.recurrence == r) Color.White else MaterialTheme.colorScheme.onSurface)
@@ -651,6 +724,46 @@ private fun ReminderEditor(state: ComposerState, onChange: (ComposerState) -> Un
                 ) { Text("فعال‌سازی یادآور", style = MaterialTheme.typography.labelMedium, color = LocalGlassTokens.current.accent) }
             }
         }
+    }
+}
+
+@Composable
+private fun TimeStepper(
+    label: String,
+    value: String,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+    minusDescription: String,
+    plusDescription: String
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(4.dp))
+        StepArrow("−", minusDescription, onMinus)
+        Text(
+            value,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(min = 30.dp).padding(horizontal = 4.dp)
+        )
+        StepArrow("+", plusDescription, onPlus)
+    }
+}
+
+@Composable
+private fun StepArrow(label: String, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(LocalGlassTokens.current.accent.copy(alpha = 0.14f))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = LocalGlassTokens.current.accent, fontWeight = FontWeight.Bold, fontSize = 18.sp)
     }
 }
 

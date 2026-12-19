@@ -21,8 +21,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -67,10 +71,13 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onTogglePin: (Entry) -> Unit,
     onToggleDone: (Entry) -> Unit,
+    onDeleteEntry: (Entry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
     var searching by remember { mutableStateOf(false) }
+    // پس از تأیید کاربر، کارتِ در انتظار حذف نگه داشته می‌شود تا دیالوگ بسته نشود
+    var pendingDelete by remember { mutableStateOf<Entry?>(null) }
     val visible = state.visibleEntries
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -113,10 +120,27 @@ fun HomeScreen(
                     calendar = state.settings.calendarSystem,
                     onClick = { onOpenEntry(entry) },
                     onTogglePin = { onTogglePin(entry) },
-                    onToggleDone = { onToggleDone(entry) }
+                    onToggleDone = { onToggleDone(entry) },
+                    onDelete = { pendingDelete = entry }
                 )
             }
         }
+    }
+    pendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            icon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("حذف زمان‌دار؟", fontWeight = FontWeight.Bold) },
+            text = { Text("«" + target.title + "» برای همیشه حذف می‌شود؛ یادآور و پیوست‌های محلی‌اش هم پاک می‌شوند. این کار برگشت‌پذیر نیست.") },
+            confirmButton = {
+                TextButton(onClick = { val e = target; pendingDelete = null; onDeleteEntry(e) }) {
+                    Text("حذف کن", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("بی‌خیال") }
+            }
+        )
     }
 }
 
@@ -315,6 +339,7 @@ fun EntryCard(
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleDone: () -> Unit,
+    onDelete: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tint = Color(EntryFormat.parseColor(entry.colorHex))
@@ -367,6 +392,16 @@ fun EntryCard(
                     Spacer(Modifier.weight(1f))
                     if (entry.done) {
                         Icon(Icons.Filled.Check, contentDescription = "انجام شد", tint = tint, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    // حذف مستقیم از روی کارت؛ پس از تأیید در دیالوگ، همراه زنگ و پیوست‌ها پاک می‌شود
+                    IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = "حذف " + entry.title,
+                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.80f),
+                            modifier = Modifier.size(17.dp)
+                        )
                     }
                 }
             }
