@@ -94,7 +94,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier,
     exactAlarmAllowed: Boolean = true,
-    currentVersion: String = "1.1.2",
+    currentVersion: String = "1.1.3",
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onRequestExactAlarm: (() -> Unit)? = null
 ) {
@@ -475,13 +475,15 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
         }
     }
 
-    fun beginDownload(version: String, apkUrl: String) {
+    fun beginDownload(version: String, apkUrl: String, sha256: String?, size: Long?) {
         if (startingDownload) return
         startingDownload = true; actionError = null
         scope.launch {
-            val result = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { AppUpdater.startDownload(context, version, apkUrl) } }
+            val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { AppUpdater.startDownload(context, version, apkUrl, sha256, size) }
+            }
             startingDownload = false
-            result.onFailure { actionError = "شروع دانلود ممکن نشد: " + (it.message ?: "خطای نامشخص") }
+            result.onFailure { actionError = it.message ?: "شروع دانلود ممکن نشد" }
             refreshDownloadState()
         }
     }
@@ -489,10 +491,16 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
     fun retryDownload() {
         val url = updateInfo?.apkUrl ?: AppUpdater.pendingUrl(context)
         val version = (download as? AppUpdater.UpdateDownload.Problem)?.version ?: updateInfo?.version
+        val sha = updateInfo?.apkSha256 ?: AppUpdater.pendingSha256(context)
+        val size = updateInfo?.apkSize ?: AppUpdater.pendingSize(context)
         if (url.isNullOrBlank() || version.isNullOrBlank()) {
             actionError = "آدرس دانلود در دسترس نیست؛ ابتدا «بررسی به‌روزرسانی» را بزن."
-        } else beginDownload(version, url)
+        } else beginDownload(version, url, sha, size)
     }
+
+    // دانلود فقط وقتی شروع می‌شود که اثر انگشت SHA-256 رسمی فایل در دسترس باشد.
+    val infoNow = updateInfo
+    val canVerifyDownload = infoNow != null && UpdateIntegrity.normalizeSha256(infoNow.apkSha256) != null
 
     val busy = startingDownload || download is AppUpdater.UpdateDownload.Running
 
@@ -508,7 +516,7 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("نسخه جدید از صفحه رسمی GitHub پروژه (kamimohamdi/ZamanDar) بررسی می‌شود؛ اگر نسخه‌ای تازه‌تر بود، فایل APK داخل خود برنامه دانلود می‌شود و سپس پنجره نصب اندروید برای به‌روزرسانی باز می‌شود. داده‌ها و یادآورها حذف نمی‌شوند.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("نسخه جدید از صفحه رسمی GitHub پروژه (kamimohamdi/ZamanDar) بررسی می‌شود؛ اگر نسخه‌ای تازه‌تر بود، فایل APK داخل خود برنامه دانلود می‌شود. پس از پایان دانلود، حجم و اثر انگشت SHA-256 فایل با فایل رسمی گیت‌هاب مقایسه می‌شود و فقط اگر کامل و سالم بود، پنجره نصب اندروید باز می‌شود. داده‌ها و یادآورها حذف نمی‌شوند.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = { if (!checking) checkUpdate() }) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
@@ -535,8 +543,8 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
                                 Spacer(Modifier.height(10.dp))
                                 val plainDownload = download !is AppUpdater.UpdateDownload.Running && download !is AppUpdater.UpdateDownload.Ready
                                 if (plainDownload) {
-                                    if (info.apkUrl != null) {
-                                        GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = { if (!busy) beginDownload(info.version, info.apkUrl) }) {
+                                    if (info.apkUrl != null && canVerifyDownload) {
+                                        GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = { if (!busy) beginDownload(info.version, info.apkUrl, info.apkSha256, info.apkSize) }) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
                                                 if (busy) androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = tokens.accent)
                                                 else Icon(ZamanIcons.Download, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
@@ -551,6 +559,8 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
                                                 )
                                             }
                                         }
+                                    } else if (info.apkUrl != null) {
+                                        Text("اثر انگشت SHA-256 این انتشار از گیت‌هاب دریافت نشد؛ برای اینکه فایل ناقص یا دست‌کاری‌شده نصب نشود، دانلود داخلی انجام نمی‌شود. از لینک پایین فایل را از صفحه رسمی گیت‌هاب دانلود کن.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     } else {
                                         Text("برای این انتشار فایل APK جداگانه‌ای قرار داده نشده؛ از صفحه انتشارها دانلودش کن.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -572,8 +582,9 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
                 is AppUpdater.UpdateDownload.Ready -> {
                     SectionCard("نصب به‌روزرسانی", ZamanIcons.Sparkle, "نسخه " + Formatters.digits(state.version, false) + " دانلود شد و آماده نصب است") {
                         Text(
-                            if (installAllowed) "فایل نسخه " + Formatters.digits(state.version, false) + " آماده است. با زدن دکمه، پنجره نصب اندروید باز می‌شود؛ روی «به‌روزرسانی» بزن. داده‌ها، تسک‌ها و یادآورها حفظ می‌شوند."
-                            else "اندروید برای نصب، اجازه «نصب برنامه‌های ناشناس» برای زمان‌دار را می‌خواهد. با زدن دکمه به همان صفحه می‌روی؛ کلید را روشن کن و برگرد تا دکمه نصب فعال شود.",
+                            (if (state.hashVerified) "سلامت فایل نسخه " + Formatters.digits(state.version, false) + " تأیید شد (حجم و SHA-256 با فایل رسمی گیت‌هاب یکی است) و امضای آن با برنامه روی گوشی هم‌خوان است. " else "فایل نسخه " + Formatters.digits(state.version, false) + " آماده است. ") +
+                                (if (installAllowed) "با زدن دکمه، پنجره نصب اندروید باز می‌شود؛ روی «به‌روزرسانی» بزن. داده‌ها، تسک‌ها و یادآورها حفظ می‌شوند."
+                                else "اندروید برای نصب، اجازه «نصب برنامه‌های ناشناس» برای زمان‌دار را می‌خواهد. با زدن دکمه به همان صفحه می‌روی؛ کلید را روشن کن و برگرد تا دکمه نصب فعال شود."),
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(10.dp))
@@ -616,6 +627,11 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
                     SectionCard("نصب به‌روزرسانی انجام نشد", ZamanIcons.Download, "نسخه " + Formatters.digits(state.version ?: "", false)) {
                         Text(state.message, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (state.kind == AppUpdater.ProblemKind.RETRY) {
+                            val retryUrl = updateInfo?.apkUrl ?: AppUpdater.pendingUrl(context)
+                            if (retryUrl.isNullOrBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text("برای تلاش دوباره اول «بررسی به‌روزرسانی» را بزن تا اطلاعات رسمی فایل (SHA-256) از گیت‌هاب گرفته شود.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             Spacer(Modifier.height(10.dp))
                             GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = { if (!busy) retryDownload() }) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {

@@ -22,7 +22,8 @@ import java.security.MessageDigest
  * به‌روزرسان داخلی زمان‌دار.
  *
  * جریان کار: بررسی انتشار عمومی گیت‌هاب → دانلود APK با DownloadManager در پوشه اختصاصی برنامه →
- * بررسی امضا و نسخه فایل دانلودشده → باز کردن نصب‌کننده بسته اندروید با FileProvider.
+ * بررسی اندازه و اثر انگشت SHA-256 فایل در برابر فایل رسمی انتشار، سپس بررسی امضا و نسخه →
+ * باز کردن نصب‌کننده بسته اندروید با FileProvider.
  * اگر کاربر اجازه «نصب برنامه‌های ناشناس» را نداده باشد، ابتدا به صفحه تنظیمات همان مجوز هدایت می‌شود.
  */
 object AppUpdater {
@@ -38,10 +39,23 @@ object AppUpdater {
     private const val KEY_ID = "download_id"
     private const val KEY_VERSION = "download_version"
     private const val KEY_URL = "download_url"
+    private const val KEY_SHA256 = "download_sha256"
+    private const val KEY_SIZE = "download_size"
     private const val APK_FILE_NAME = "ZamanDar-update.apk"
     private const val APK_MIME = "application/vnd.android.package-archive"
 
-    data class ReleaseInfo(val version: String, val apkUrl: String?, val notes: String, val htmlUrl: String)
+    /**
+     * اطلاعات آخرین انتشار. apkSha256 همان فیلد digest رسمی asset در گیت‌هاب است (۶۴ رقم هگز)
+     * و apkSize اندازه رسمی فایل به بایت؛ هر دو برای تشخیص دانلود ناقص/خراب پس از پایان دانلود به کار می‌روند.
+     */
+    data class ReleaseInfo(
+        val version: String,
+        val apkUrl: String?,
+        val notes: String,
+        val htmlUrl: String,
+        val apkSha256: String? = null,
+        val apkSize: Long? = null,
+    )
 
     /** نوع مشکل: RETRY یعنی دانلود دوباره ممکن است حلش کند؛ SIGNATURE یعنی مشکل امضا/نسخه و دانلود مجدد فایده ندارد. */
     enum class ProblemKind { RETRY, SIGNATURE }
@@ -50,7 +64,8 @@ object AppUpdater {
     sealed class UpdateDownload {
         object None : UpdateDownload()
         data class Running(val version: String, val percent: Int?) : UpdateDownload()
-        data class Ready(val version: String) : UpdateDownload()
+        /** hashVerified یعنی فایل دریافتی با اثر انگشت SHA-256 انتشار رسمی هم‌خوان بوده است. */
+        data class Ready(val version: String, val hashVerified: Boolean = false) : UpdateDownload()
         data class Problem(val version: String?, val message: String, val kind: ProblemKind = ProblemKind.RETRY) : UpdateDownload()
     }
 
@@ -61,17 +76,7 @@ object AppUpdater {
     }
 
     /** مقایسه نسخه‌های semver به‌صورت عددی؛ true یعنی candidate تازه‌تر از current است. */
-    fun isNewerVersion(candidate: String, current: String): Boolean {
-        fun parts(v: String): List<Int> = v.trim().removePrefix("v").removePrefix("V").split(".", "-").mapNotNull { it.toIntOrNull() }
-        val a = parts(candidate)
-        val b = parts(current)
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
-            if (x != y) return x > y
-        }
-        return false
-    }
+    fun isNewerVersion(candidate: String, current: String): Boolean = UpdateIntegrity.isNewerVersion(candidate, current)
 
     /**
      * آخرین انتشار عمومی مخزن را می‌خواند. خروجی موفق با مقدار null یعنی هنوز انتشاری منتشر نشده.
@@ -95,20 +100,23 @@ object AppUpdater {
             val notes = json.optString("body", "")
             val html = json.optString("html_url", RELEASES_URL).ifBlank { RELEASES_URL }
             val assets = json.optJSONArray("assets")
-            val candidates = ArrayList<Pair<String, String>>()
+            val candidates = ArrayList<ReleaseInfo>()
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
                     val name: String = a.optString("name", "")
                     val downloadUrl: String = a.optString("browser_download_url", "")
                     if (name.endsWith(".apk", ignoreCase = true) && downloadUrl.isNotBlank()) {
-                        candidates.add(name to downloadUrl)
+                        val sha = UpdateIntegrity.normalizeSha256(a.optString("digest", ""))
+                        val size = a.optLong("size", -1L).takeIf { it > 0L }
+                        candidates.add(ReleaseInfo(tag, downloadUrl, notes, html, sha, size))
                     }
                 }
             }
-            val picked = candidates.firstOrNull { !it.first.contains("legacy", ignoreCase = true) && !it.first.contains("debug", ignoreCase = true) }
-                ?: candidates.firstOrNull()
-            ReleaseInfo(tag, picked?.second, notes, html)
+            candidates.firstOrNull { c ->
+                val name = c.apkUrl.orEmpty().substringAfterLast('/')
+                !name.contains("legacy", ignoreCase = true) && !name.contains("debug", ignoreCase = true)
+            } ?: candidates.firstOrNull() ?: ReleaseInfo(tag, null, notes, html)
         } finally {
             conn.disconnect()
         }
@@ -126,6 +134,20 @@ object AppUpdater {
     fun pendingUrl(context: Context): String? {
         val p = prefs(context)
         return if (p.getLong(KEY_ID, -1L) > 0L) p.getString(KEY_URL, null) else null
+    }
+
+    /** اثر انگشت SHA-256 رسمی برای دانلودی که قبلاً شروع شده (۶۴ رقم هگز کوچک یا null). */
+    fun pendingSha256(context: Context): String? {
+        val p = prefs(context)
+        return if (p.getLong(KEY_ID, -1L) > 0L) UpdateIntegrity.normalizeSha256(p.getString(KEY_SHA256, null)) else null
+    }
+
+    /** اندازه رسمی فایل برای دانلودی که قبلاً شروع شده (بایت) یا null. */
+    fun pendingSize(context: Context): Long? {
+        val p = prefs(context)
+        if (p.getLong(KEY_ID, -1L) <= 0L) return null
+        val size = p.getLong(KEY_SIZE, -1L)
+        return size.takeIf { it > 0L }
     }
 
     private fun clearDownload(context: Context) {
@@ -146,7 +168,10 @@ object AppUpdater {
      * دانلود در پوشه دانلودهای اختصاصی برنامه ذخیره می‌شود تا FileProvider بتواند آن را با نصب‌کننده به اشتراک بگذارد.
      */
     @Throws(IOException::class)
-    fun startDownload(context: Context, version: String, apkUrl: String) {
+    fun startDownload(context: Context, version: String, apkUrl: String, expectedSha256: String? = null, expectedSize: Long? = null) {
+        // بدون اثر انگشت رسمی، سلامت فایل قابل تأیید نیست؛ دانلود بدون آن شروع نمی‌شود.
+        val expectedSha = UpdateIntegrity.normalizeSha256(expectedSha256)
+            ?: throw IOException("اطلاعات صحت‌سنجی (SHA-256) این انتشار در دسترس نیست؛ فایل را از صفحه رسمی گیت‌هاب دانلود کن.")
         clearDownload(context)
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val request = DownloadManager.Request(Uri.parse(apkUrl))
@@ -163,7 +188,13 @@ object AppUpdater {
             throw IOException(e.message ?: "شروع دانلود ممکن نشد", e)
         }
         if (id <= 0L) throw IOException("شروع دانلود ممکن نشد")
-        prefs(context).edit().putLong(KEY_ID, id).putString(KEY_VERSION, version).putString(KEY_URL, apkUrl).apply()
+        prefs(context).edit()
+            .putLong(KEY_ID, id)
+            .putString(KEY_VERSION, version)
+            .putString(KEY_URL, apkUrl)
+            .putString(KEY_SHA256, expectedSha)
+            .putLong(KEY_SIZE, expectedSize ?: -1L)
+            .apply()
         cachedKey = null
         cachedResult = null
     }
@@ -174,7 +205,10 @@ object AppUpdater {
         DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "سرور گیت‌هاب فایل را نداد (احتمالاً موقت است)؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن."
         DownloadManager.ERROR_HTTP_DATA_ERROR -> "دریافت فایل از سرور وسط راه قطع شد؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن."
         DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "فایل قبلی هنوز پاک نشده؛ یک لحظه بعد دوباره تلاش کن."
-        else -> "دانلود ناموفق بود؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن."
+        DownloadManager.ERROR_CANNOT_RESUME -> "دانلود قبلی از سر گرفته نشد؛ دوباره تلاش کن."
+        DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "سرور گیت‌هاب مسیر دانلود را بیش از حد تغییر داد؛ کمی بعد یا با اتصال اینترنت دیگر دوباره تلاش کن."
+        DownloadManager.ERROR_UNKNOWN -> "دانلود ناموفق بود (خطای نامشخص DownloadManager)؛ دوباره تلاش کن و اگر تکرار شد از صفحه رسمی گیت‌هاب با مرورگر دانلود کن."
+        else -> "دانلود ناموفق بود (کد " + reason + ")؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن."
     }
 
     @Volatile private var cachedKey: String? = null
@@ -189,6 +223,13 @@ object AppUpdater {
         val id = p.getLong(KEY_ID, -1L)
         val version = p.getString(KEY_VERSION, null)
         if (id <= 0L || version.isNullOrBlank()) return UpdateDownload.None
+        // دانلودهایی که با نسخه قبلی برنامه (بدون بررسی SHA-256) شروع شده‌اند قابل تأیید نیستند؛ باید دوباره دانلود شوند.
+        val expectedSha = UpdateIntegrity.normalizeSha256(p.getString(KEY_SHA256, null))
+        if (expectedSha == null) {
+            clearDownload(context)
+            return UpdateDownload.None
+        }
+        val expectedSize = p.getLong(KEY_SIZE, -1L).takeIf { it > 0L }
         // فایل مربوط به نسخه‌ای است که دیگر جدیدتر نیست (مثلاً برنامه به‌روز شده)؛ پاک‌سازی شود.
         if (!isNewerVersion(version, currentVersion)) {
             clearDownload(context)
@@ -196,7 +237,7 @@ object AppUpdater {
         }
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val cursor = try { dm.query(DownloadManager.Query().setFilterById(id)) } catch (e: Exception) { null }
-        if (cursor == null) return UpdateDownload.Running(version, null)
+        if (cursor == null) return UpdateDownload.Problem(version, "وضعیت دانلود از سیستم قابل خواندن نیست؛ یک لحظه بعد دوباره تلاش کن و اگر باز هم تکرار شد برنامه را ببند و باز کن.")
         try {
             if (!cursor.moveToFirst()) {
                 clearDownload(context)
@@ -207,7 +248,7 @@ object AppUpdater {
                 DownloadManager.STATUS_SUCCESSFUL -> {
                     val file = apkFile(context)
                     if (!file.isFile || file.length() == 0L) UpdateDownload.Problem(version, "فایل دانلودشده پیدا نشد یا خالی است؛ دوباره تلاش کن.")
-                    else verifyDownloadedApk(context, file, version, currentVersion)
+                    else verifyDownloadedApk(context, file, version, currentVersion, expectedSha, expectedSize)
                 }
                 DownloadManager.STATUS_FAILED -> {
                     val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
@@ -225,20 +266,51 @@ object AppUpdater {
         }
     }
 
-    private fun verifyDownloadedApk(context: Context, file: File, version: String, currentVersion: String): UpdateDownload {
-        val key = file.absolutePath + ":" + file.length() + ":" + file.lastModified() + ":" + version + ":" + currentVersion
+    private fun verifyDownloadedApk(
+        context: Context,
+        file: File,
+        version: String,
+        currentVersion: String,
+        expectedSha: String,
+        expectedSize: Long?,
+    ): UpdateDownload {
+        val key = file.absolutePath + ":" + file.length() + ":" + file.lastModified() + ":" + version + ":" + currentVersion + ":" + expectedSha + ":" + (expectedSize ?: -1L)
         if (cachedKey == key) cachedResult?.let { return it }
-        val result = computeVerify(context, file, version, currentVersion)
+        val result = computeVerify(context, file, version, currentVersion, expectedSha, expectedSize)
         cachedKey = key
         cachedResult = result
         return result
     }
 
-    private fun computeVerify(context: Context, file: File, version: String, currentVersion: String): UpdateDownload {
+    private fun computeVerify(
+        context: Context,
+        file: File,
+        version: String,
+        currentVersion: String,
+        expectedSha: String,
+        expectedSize: Long?,
+    ): UpdateDownload {
+        // ۱) اندازه واقعی فایل باید با اندازه رسمی asset در گیت‌هاب یکی باشد.
+        if (expectedSize != null && file.length() != expectedSize) {
+            return UpdateDownload.Problem(
+                version,
+                "فایل دانلودشده کامل نیست؛ حجم آن (" + formatMegabytes(file.length()) + " مگابایت) با فایل رسمی گیت‌هاب (" + formatMegabytes(expectedSize) + " مگابایت) نمی‌خواند. فایل ناقص قابل نصب نیست؛ دوباره دانلودش کن.",
+            )
+        }
+        // ۲) اثر انگشت SHA-256 کل فایل روی گوشی باید دقیقاً با digest رسمی انتشار یکی باشد.
+        val actualSha = try { UpdateIntegrity.sha256Hex(file) } catch (e: Exception) { null }
+            ?: return UpdateDownload.Problem(version, "خواندن فایل دانلودشده ممکن نشد؛ حافظه را بررسی کن و دوباره دانلود کن.")
+        if (actualSha != expectedSha) {
+            return UpdateDownload.Problem(
+                version,
+                "فایل دانلودشده با فایل رسمی گیت‌هاب یکسان نیست (اثر انگشت SHA-256 آن نمی‌خواند)؛ احتمالاً دانلود ناقص یا خراب بوده. دوباره دانلودش کن؛ اگر باز هم تکرار شد از صفحه انتشارها با مرورگر دانلود کن.",
+            )
+        }
+        // ۳) حالا که سلامت فایل تأیید شد، بسته بودن، امضا و نسخه هم بررسی می‌شود.
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
         val parsed: PackageInfo? = try { pm.getPackageArchiveInfo(file.absolutePath, flags) } catch (e: Exception) { null }
-        val archive: PackageInfo = parsed ?: return UpdateDownload.Problem(version, "فایل دانلودشده یک بسته نصبی معتبر نیست؛ احتمالاً دانلود کامل نشده. دوباره دانلود کن.")
+        val archive: PackageInfo = parsed ?: return UpdateDownload.Problem(version, "فایل دانلودشده یک بسته نصبی معتبر نیست؛ احتمالاً فایل خراب است. دوباره دانلودش کن؛ اگر باز هم تکرار شد از صفحه انتشارها با مرورگر دانلود کن.")
         if (archive.packageName != context.packageName) {
             return UpdateDownload.Problem(version, "این فایل مربوط به برنامه زمان‌دار نیست؛ آن را نصب نکن.", ProblemKind.SIGNATURE)
         }
@@ -260,8 +332,10 @@ object AppUpdater {
         if (!isNewerVersion(version, currentVersion) || (archiveVersion.isNotBlank() && !isNewerVersion(archiveVersion, currentVersion))) {
             return UpdateDownload.Problem(version, "این فایل نسخه جدیدتری نسبت به نسخه فعلی نیست؛ نیازی به نصبش نیست.", ProblemKind.SIGNATURE)
         }
-        return UpdateDownload.Ready(version)
+        return UpdateDownload.Ready(version, hashVerified = true)
     }
+
+    private fun formatMegabytes(bytes: Long): String = String.format(java.util.Locale.US, "%.2f", bytes / (1024.0 * 1024.0))
 
     private fun signerDigest(info: PackageInfo): String? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
