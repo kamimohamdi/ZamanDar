@@ -625,7 +625,7 @@ private fun GuideScreen(onBack: () -> Unit) {
 @Composable
 private fun AboutScreen(onBack: () -> Unit) {
     val tokens = LocalGlassTokens.current
-    val version = runCatching { BuildConfig.VERSION_NAME }.getOrDefault("1.1.1")
+    val version = runCatching { BuildConfig.VERSION_NAME }.getOrDefault("1.1.2")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 40.dp)) {
         PageHeader(title = "درباره زمان‌دار", subtitle = "نسخه " + toPersianDigits(version), onBack = onBack)
         GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), cornerRadius = 26.dp, contentPadding = PaddingValues(18.dp), tint = tokens.accent, alpha = 0.30f, liveSheen = true) {

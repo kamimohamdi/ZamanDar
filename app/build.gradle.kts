@@ -27,8 +27,8 @@ android {
         applicationId = "ir.zamandar.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 3
-        versionName = "1.1.1"
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 4
+        versionName = "1.1.2"
         vectorDrawables { useSupportLibrary = true }
     }
 

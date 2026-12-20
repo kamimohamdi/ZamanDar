@@ -38,8 +38,11 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,10 +50,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -90,7 +94,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier,
     exactAlarmAllowed: Boolean = true,
-    currentVersion: String = "1.1.1",
+    currentVersion: String = "1.1.2",
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onRequestExactAlarm: (() -> Unit)? = null
 ) {
@@ -418,22 +422,80 @@ private fun BackupTab(
 private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGuide: () -> Unit, modifier: Modifier) {
     val tokens = LocalGlassTokens.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var updateInfo by remember { mutableStateOf<AppUpdater.ReleaseInfo?>(null) }
     var checking by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var actionError by remember { mutableStateOf<String?>(null) }
+    var startingDownload by remember { mutableStateOf(false) }
+    // وضعیت واقعی دانلود/نصب از روی حافظه و بسته دانلودشده خوانده می‌شود تا پس از بستن و باز کردن برنامه هم درست بماند
+    var download by remember { mutableStateOf<AppUpdater.UpdateDownload>(AppUpdater.downloadStatus(context, currentVersion)) }
+    var installAllowed by remember { mutableStateOf(AppUpdater.canRequestPackageInstalls(context)) }
+
+    fun refreshDownloadState() {
+        download = AppUpdater.downloadStatus(context, currentVersion)
+        installAllowed = AppUpdater.canRequestPackageInstalls(context)
+        if (download !is AppUpdater.UpdateDownload.Running) startingDownload = false
+    }
+
+    // با برگشت از صفحه «نصب برنامه‌های ناشناس» یا پنجره نصب، وضعیت دکمه‌ها تازه می‌شود
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, currentVersion) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refreshDownloadState()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // تا وقتی دانلود در جریان است، درصد پیشرفت از DownloadManager خوانده می‌شود
+    val watched = download
+    androidx.compose.runtime.LaunchedEffect(watched, currentVersion) {
+        if (watched is AppUpdater.UpdateDownload.Running) {
+            while (true) {
+                kotlinx.coroutines.delay(450)
+                val next = withContext(kotlinx.coroutines.Dispatchers.IO) { AppUpdater.downloadStatus(context, currentVersion) }
+                download = next
+                if (next !is AppUpdater.UpdateDownload.Running) break
+            }
+        }
+    }
+
     fun checkUpdate() {
-        checking = true; errorMsg = null; updateInfo = null
+        checking = true; errorMsg = null; actionError = null; updateInfo = null
         scope.launch {
-            val result = withContext(kotlinx.coroutines.Dispatchers.IO) { fetchLatestRelease() }
+            val result = withContext(kotlinx.coroutines.Dispatchers.IO) { AppUpdater.fetchLatestRelease() }
             checking = false
             result.onSuccess { info ->
                 updateInfo = info
                 if (info == null) errorMsg = "هنوز نسخه‌ای در گیت‌هاب منتشر نشده است."
-                else if (!isNewerVersion(info.version, currentVersion)) errorMsg = "برنامه به‌روز است؛ نسخه جدیدی موجود نیست."
+                else if (!AppUpdater.isNewerVersion(info.version, currentVersion)) errorMsg = "برنامه به‌روز است؛ نسخه جدیدی موجود نیست."
             }.onFailure { errorMsg = "بررسی ناموفق بود: " + (it.message ?: "اتصال اینترنت یا محدودیت GitHub") }
+            refreshDownloadState()
         }
     }
+
+    fun beginDownload(version: String, apkUrl: String) {
+        if (startingDownload) return
+        startingDownload = true; actionError = null
+        scope.launch {
+            val result = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { AppUpdater.startDownload(context, version, apkUrl) } }
+            startingDownload = false
+            result.onFailure { actionError = "شروع دانلود ممکن نشد: " + (it.message ?: "خطای نامشخص") }
+            refreshDownloadState()
+        }
+    }
+
+    fun retryDownload() {
+        val url = updateInfo?.apkUrl ?: AppUpdater.pendingUrl(context)
+        val version = (download as? AppUpdater.UpdateDownload.Problem)?.version ?: updateInfo?.version
+        if (url.isNullOrBlank() || version.isNullOrBlank()) {
+            actionError = "آدرس دانلود در دسترس نیست؛ ابتدا «بررسی به‌روزرسانی» را بزن."
+        } else beginDownload(version, url)
+    }
+
+    val busy = startingDownload || download is AppUpdater.UpdateDownload.Running
+
     SettingsList(modifier) {
         item {
             SectionCard("نسخه برنامه", ZamanIcons.Sparkle, "بررسی به‌روزرسانی از GitHub") {
@@ -446,7 +508,7 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("نسخه جدید از صفحه رسمی GitHub پروژه (kamimohamdi/ZamanDar) بررسی می‌شود؛ اگر نسخه‌ای تازه‌تر بود، پیوند دانلود مستقیم APK در همین بخش نمایش داده می‌شود.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("نسخه جدید از صفحه رسمی GitHub پروژه (kamimohamdi/ZamanDar) بررسی می‌شود؛ اگر نسخه‌ای تازه‌تر بود، فایل APK داخل خود برنامه دانلود می‌شود و سپس پنجره نصب اندروید برای به‌روزرسانی باز می‌شود. داده‌ها و یادآورها حذف نمی‌شوند.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = { if (!checking) checkUpdate() }) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
@@ -460,30 +522,123 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
                     Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 updateInfo?.let { info ->
-                    val newer = isNewerVersion(info.version, currentVersion)
-                    Spacer(Modifier.height(10.dp))
-                    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, alpha = 0.35f, tint = if (newer) tokens.accent else tokens.accent.copy(alpha = 0.4f)) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text(if (newer) "نسخه جدید " + Formatters.digits(info.version, false) + " موجود است" else "آخرین نسخه " + Formatters.digits(info.version, false), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (newer) tokens.accent else MaterialTheme.colorScheme.onSurface)
-                            if (info.notes.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(info.notes.take(600), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 8, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            }
-                            if (newer && info.apkUrl != null) {
-                                Spacer(Modifier.height(8.dp))
-                                GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.apkUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
-                                        Icon(ZamanIcons.Download, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("دانلود نسخه جدید (APK)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                    val newer = AppUpdater.isNewerVersion(info.version, currentVersion)
+                    if (newer) {
+                        Spacer(Modifier.height(10.dp))
+                        GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, alpha = 0.35f, tint = tokens.accent) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text("نسخه جدید " + Formatters.digits(info.version, false) + " موجود است", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = tokens.accent)
+                                if (info.notes.isNotBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(info.notes.take(1200), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 16, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                val plainDownload = download !is AppUpdater.UpdateDownload.Running && download !is AppUpdater.UpdateDownload.Ready
+                                if (plainDownload) {
+                                    if (info.apkUrl != null) {
+                                        GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = { if (!busy) beginDownload(info.version, info.apkUrl) }) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                                                if (busy) androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = tokens.accent)
+                                                else Icon(ZamanIcons.Download, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    when {
+                                                        busy -> "در حال شروع دانلود…"
+                                                        download is AppUpdater.UpdateDownload.Problem -> "تلاش دوباره برای دانلود (" + Formatters.digits(info.version, false) + ")"
+                                                        else -> "دانلود به‌روزرسانی (" + Formatters.digits(info.version, false) + ")"
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Text("برای این انتشار فایل APK جداگانه‌ای قرار داده نشده؛ از صفحه انتشارها دانلودش کن.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                Text("پس از دانلود، فایل APK را باز کن و نصب به‌روزرسانی را تأیید کن؛ داده‌هایت حفظ می‌شود.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(8.dp))
+                                Text("مشاهده این انتشار در گیت‌هاب", style = MaterialTheme.typography.labelMedium, color = tokens.accent, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { AppUpdater.openInBrowser(context, info.htmlUrl.ifBlank { AppUpdater.RELEASES_URL }) })
                             }
                         }
                     }
                 }
+                actionError?.let { msg ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(msg, style = MaterialTheme.typography.labelSmall, color = tokens.accent)
+                }
+            }
+        }
+        item {
+            when (val state = download) {
+                is AppUpdater.UpdateDownload.Ready -> {
+                    SectionCard("نصب به‌روزرسانی", ZamanIcons.Sparkle, "نسخه " + Formatters.digits(state.version, false) + " دانلود شد و آماده نصب است") {
+                        Text(
+                            if (installAllowed) "فایل نسخه " + Formatters.digits(state.version, false) + " آماده است. با زدن دکمه، پنجره نصب اندروید باز می‌شود؛ روی «به‌روزرسانی» بزن. داده‌ها، تسک‌ها و یادآورها حفظ می‌شوند."
+                            else "اندروید برای نصب، اجازه «نصب برنامه‌های ناشناس» برای زمان‌دار را می‌خواهد. با زدن دکمه به همان صفحه می‌روی؛ کلید را روشن کن و برگرد تا دکمه نصب فعال شود.",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = {
+                            AppUpdater.openInstaller(context)
+                            refreshDownloadState()
+                        }) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                                Icon(if (installAllowed) ZamanIcons.Download else Icons.Filled.Lock, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (installAllowed) "نصب به‌روزرسانی " + Formatters.digits(state.version, false) else "اجازه نصب را فعال کن",
+                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("اگر پنجره نصب باز نشد یا خطای «برنامه نصب نشد» دیدی، پیام خطا را برایم بفرست؛ از بخش «پشتیبان» هم می‌توانی قبل از نصب نسخه پشتیبان بگیری.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                is AppUpdater.UpdateDownload.Running -> {
+                    val percent = state.percent
+                    SectionCard("در حال دانلود", ZamanIcons.Download, "نسخه " + Formatters.digits(state.version, false) + (if (percent != null) " · " + Formatters.digits(percent.toString(), false) + "٪" else "")) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = tokens.accent)
+                            Spacer(Modifier.width(10.dp))
+                            Text("دانلود نسخه " + Formatters.digits(state.version, false) + " در پس‌زمینه ادامه دارد و در نوار اعلان هم دیده می‌شود. پس از پایان، همین‌جا دکمه «نصب به‌روزرسانی» ظاهر می‌شود؛ لازم نیست برنامه را باز نگه داری.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("لغو دانلود", style = MaterialTheme.typography.labelMedium, color = tokens.accent, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable {
+                            scope.launch {
+                                withContext(kotlinx.coroutines.Dispatchers.IO) { AppUpdater.cancelDownload(context) }
+                                actionError = null
+                                refreshDownloadState()
+                            }
+                        })
+                    }
+                }
+                is AppUpdater.UpdateDownload.Problem -> {
+                    SectionCard("نصب به‌روزرسانی انجام نشد", ZamanIcons.Download, "نسخه " + Formatters.digits(state.version ?: "", false)) {
+                        Text(state.message, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (state.kind == AppUpdater.ProblemKind.RETRY) {
+                            Spacer(Modifier.height(10.dp))
+                            GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = { if (!busy) retryDownload() }) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(ZamanIcons.Download, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("تلاش دوباره برای دانلود", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.height(10.dp))
+                            Text("اگر نسخه‌ای که روی گوشی داری نسخه آزمایشی (debug) قدیمی است، اول از بخش «پشتیبان» فایل پشتیبان بگیر، بعد آن را حذف کن و نسخه رسمی را از صفحه انتشارها نصب کن. نسخه‌های رسمی ۱.۱.۱ به بعد با یک کلید یکسان امضا شده‌اند و روی هم به‌روزرسانی می‌شوند.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(8.dp))
+                            GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = { AppUpdater.openInBrowser(context, updateInfo?.htmlUrl?.ifBlank { AppUpdater.RELEASES_URL } ?: AppUpdater.RELEASES_URL) }) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(ZamanIcons.Book, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("باز کردن صفحه انتشارها در گیت‌هاب", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> Unit
             }
         }
         item {
@@ -492,6 +647,8 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
                     GlassPill(modifier = Modifier.weight(1f), onClick = onOpenGuide) { Text("راهنمای استفاده", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface) }
                     GlassPill(modifier = Modifier.weight(1f), onClick = onOpenAbout) { Text("درباره زمان‌دار", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface) }
                 }
+                Spacer(Modifier.height(8.dp))
+                Text("صفحه انتشارها در گیت‌هاب (برای دانلود دستی APK)", style = MaterialTheme.typography.labelMedium, color = tokens.accent, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { AppUpdater.openInBrowser(context, AppUpdater.RELEASES_URL) })
             }
         }
         item {
@@ -506,7 +663,6 @@ private fun UpdateTab(currentVersion: String, onOpenAbout: () -> Unit, onOpenGui
     }
 }
 
-/* --- helpers --- */
 
 @Composable
 private fun SettingsList(modifier: Modifier, content: LazyListScope.() -> Unit) {
@@ -588,50 +744,4 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
             )
         )
     }
-}
-
-
-/* ============================ بررسی به‌روزرسانی GitHub ============================ */
-private data class UpdateInfo(val version: String, val apkUrl: String?, val notes: String)
-
-/** دریافت آخرین انتشار از API عمومی گیت‌هاب؛ خروجی null یعنی هیچ انتشاری نیست. */
-private fun fetchLatestRelease(): Result<UpdateInfo?> = runCatching {
-    val url = java.net.URL("https://api.github.com/repos/kamimohamdi/ZamanDar/releases/latest")
-    val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
-        connectTimeout = 8000; readTimeout = 8000
-        setRequestProperty("Accept", "application/vnd.github+json")
-        setRequestProperty("User-Agent", "ZamanDar-App")
-    }
-    try {
-        val code = conn.responseCode
-        if (code != 200) throw java.io.IOException("پاسخ سرور: " + code)
-        val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val json = org.json.JSONObject(body)
-        val tag = json.optString("tag_name", "").trim().removePrefix("v").removePrefix("V")
-        val notes = json.optString("body", "")
-        val assets = json.optJSONArray("assets")
-        var apk: String? = null
-        if (assets != null) {
-            for (i in 0 until assets.length()) {
-                val a = assets.getJSONObject(i)
-                val name: String = a.optString("name", "")
-                if (name.endsWith(".apk", ignoreCase = true) && !name.contains("debug", ignoreCase = true)) {
-                    val downloadUrl: String = a.optString("browser_download_url", "")
-                    if (downloadUrl.isNotBlank()) { apk = downloadUrl; break }
-                }
-            }
-        }
-        UpdateInfo(tag, apk, notes)
-    } finally { conn.disconnect() }
-}
-
-/** مقایسه نسخه‌های semver به‌صورت عددی؛ true یعنی candidate تازه‌تر است. */
-private fun isNewerVersion(candidate: String, current: String): Boolean {
-    fun parts(v: String): List<Int> = v.split(".", "-").mapNotNull { it.toIntOrNull() }
-    val a = parts(candidate); val b = parts(current)
-    for (i in 0 until maxOf(a.size, b.size)) {
-        val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
-        if (x != y) return x > y
-    }
-    return false
 }
