@@ -41,6 +41,8 @@ import ir.zamandar.core.designsystem.component.PageHeader
 import ir.zamandar.core.designsystem.component.TagChip
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.domain.calendar.PersianCalendar
 import ir.zamandar.core.domain.format.Formatters
 import ir.zamandar.core.domain.model.CalendarSystem
@@ -89,7 +91,7 @@ fun RemindersScreen(
                 subtitle = if (reminders.isEmpty()) "هیچ زنگی را از دست نده" else Formatters.digits("${upcoming.size + missed.size} یادآور در انتظار", persianDigits),
                 trailing = {
                     GlassIconButton(onClick = onCreateReminder, tint = tokens.accent) {
-                        Icon(Icons.Filled.Add, contentDescription = "ساخت یادآور جدید", tint = tokens.accent, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Filled.Add, contentDescription = "ساخت یادآور جدید", tint = readableTint(tokens.accent, tokens.isDark), modifier = Modifier.size(22.dp))
                     }
                 }
             )
@@ -99,7 +101,7 @@ fun RemindersScreen(
                 GlassCard(
                     tint = Color(0xFFE0A128),
                     alpha = 0.34f,
-                    borderColor = Color(0xFFE0A128).copy(alpha = 0.40f),
+                    borderColor = Color(0xFFE0A128),
                     cornerRadius = 22.dp,
                     onClick = onEnableNotifications
                 ) {
@@ -123,9 +125,9 @@ fun RemindersScreen(
                     action = {
                         GlassIconButton(onClick = onCreateReminder, tint = tokens.accent) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                                Icon(Icons.Filled.Add, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = readableTint(tokens.accent, tokens.isDark), modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("ساخت یادآور", style = MaterialTheme.typography.labelLarge, color = tokens.accent)
+                                Text("ساخت یادآور", style = MaterialTheme.typography.labelLarge, color = readableTint(tokens.accent, tokens.isDark))
                             }
                         }
                     }
@@ -133,13 +135,13 @@ fun RemindersScreen(
             }
         }
         if (missed.isNotEmpty()) {
-            item("missed-title") { GroupLabel("رسیده و انجام‌نشده", tint = Color(0xFFE0A128)) }
+            item("missed-title") { GroupLabel("رسیده و انجام‌نشده", tint = readableTint(Color(0xFFE0A128), tokens.isDark)) }
             items(missed, key = { "m-${it.id}" }) { e ->
                 ReminderRow(e, nowMillis, persianDigits, is24h, calendarSystem, overdue = true, onOpen = { onOpenEntry(e) }, onDone = { onToggleDone(e) }, onSnooze = { onSnooze(e, 15 * 60_000L) })
             }
         }
         if (upcoming.isNotEmpty()) {
-            item("upcoming-title") { GroupLabel("زنگ‌های پیش‌رو", tint = tokens.accent) }
+            item("upcoming-title") { GroupLabel("زنگ‌های پیش‌رو", tint = readableTint(tokens.accent, tokens.isDark)) }
             items(upcoming, key = { "u-${it.id}" }) { e ->
                 ReminderRow(e, nowMillis, persianDigits, is24h, calendarSystem, overdue = false, onOpen = { onOpenEntry(e) }, onDone = { onToggleDone(e) }, onSnooze = { onSnooze(e, 60 * 60_000L) })
             }
@@ -193,11 +195,11 @@ private fun ReminderRow(
     GlassCard(onClick = onOpen, cornerRadius = 22.dp, contentPadding = PaddingValues(12.dp), alpha = if (done) 0.6f else null) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (done) tint else tint.copy(alpha = 0.14f)).clickable(onClick = onDone),
+                Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (done) tint else tintedSurface(tint, tokens.isDark, 1.6f)).clickable(onClick = onDone),
                 contentAlignment = Alignment.Center
             ) {
                 if (done) Icon(Icons.Filled.Check, contentDescription = "برگرداندن به انتظار", tint = Color.White, modifier = Modifier.size(20.dp))
-                else Icon(ZamanIcons.forName(entry.icon), contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+                else Icon(ZamanIcons.forName(entry.icon), contentDescription = null, tint = readableTint(tint, tokens.isDark), modifier = Modifier.size(19.dp))
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {

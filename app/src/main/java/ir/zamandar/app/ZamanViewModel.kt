@@ -4,7 +4,11 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ir.zamandar.app.notifications.ReminderNotifier
+import ir.zamandar.app.weather.WeatherClient
 import ir.zamandar.core.data.repo.EntryRepository
+import ir.zamandar.core.data.repo.WeatherRepository
+import ir.zamandar.core.domain.calendar.PersianCalendar
+import ir.zamandar.core.domain.model.WeatherRecord
 import ir.zamandar.core.data.repo.SettingsRepository
 import ir.zamandar.core.data.repo.TemplateRepository
 import ir.zamandar.core.data.repo.VaultRepository
@@ -28,8 +32,10 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
     val templatesRepo = TemplateRepository(app)
     val settingsRepo = SettingsRepository(app)
     val vaultRepo = VaultRepository(app)
+    val weatherRepo = WeatherRepository(app)
 
     val entries: StateFlow<List<Entry>> = entriesRepo.entries
+    val weatherRecords: StateFlow<List<WeatherRecord>> = weatherRepo.records
     val templates: StateFlow<List<Template>> = templatesRepo.templates
     val vaultItems = vaultRepo.items
     val settings: StateFlow<AppSettings> = settingsRepo.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
@@ -50,6 +56,7 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
                 entriesRepo.refresh()
                 templatesRepo.refresh()
                 vaultRepo.refresh()
+                weatherRepo.refresh()
                 ReminderNotifier.ensureChannel(getApplication())
             }
             runCatching { settingsRepo.load() }
@@ -237,6 +244,32 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
     fun saveVaultItem(item: VaultItem) = viewModelScope.launch { runCatching { vaultRepo.save(item) } }
 
     fun deleteVaultItem(id: String) = viewModelScope.launch { runCatching { vaultRepo.delete(id) } }
+
+    /* ------------------------------ هوا ------------------------------ */
+
+    /**
+     * دریافت هوای یک روز فقط به درخواست کاربر؛ پس از موفقیت همان لحظه در پایگاه دادهٔ رمزنگاری‌شدهٔ
+     * دستگاه ذخیره می‌شود. در صورت خطا یا نبود داده، رکورد قبلی همان روز دست‌نخورده می‌ماند.
+     */
+    suspend fun fetchAndSaveWeather(
+        latitude: Double,
+        longitude: Double,
+        locationName: String,
+        epochDay: Long,
+        manual: Boolean
+    ): Result<WeatherRecord> = runCatching {
+        val today = PersianCalendar.todayEpochDay()
+        val record = WeatherClient.fetch(latitude, longitude, epochDay, today, locationName, manual).getOrThrow()
+        weatherRepo.upsert(record)
+        record
+    }
+
+    suspend fun weatherSnapshot(): List<WeatherRecord> = runCatching { weatherRepo.snapshot() }.getOrDefault(weatherRecords.value)
+
+    suspend fun replaceWeather(list: List<WeatherRecord>): Boolean = runCatching {
+        weatherRepo.replaceAll(list)
+        true
+    }.getOrDefault(false)
 
     /* ------------------------------ پشتیبان ------------------------------ */
 

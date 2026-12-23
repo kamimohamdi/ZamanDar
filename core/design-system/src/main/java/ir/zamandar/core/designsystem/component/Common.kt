@@ -1,6 +1,5 @@
 package ir.zamandar.core.designsystem.component
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -31,21 +29,29 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.blendColors
+import ir.zamandar.core.designsystem.theme.opaqueMix
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 
-/** تراشه رنگی (نشان آیکون در کارت‌ها و قالب‌ها) */
+/** تراشهٔ رنگی آیکون؛ همیشه مات: نسخهٔ توپر با لهجهٔ اصلی/تیره و نسخهٔ ملایم با پاستل خوانا */
 @Composable
 fun IconBubble(icon: ImageVector, tint: Color, modifier: Modifier = Modifier, size: Dp = 42.dp, iconSize: Dp = 22.dp, filled: Boolean = false) {
+    val dark = LocalGlassTokens.current.isDark
+    val solid = tint.copy(alpha = 1f)
+    val bg = if (filled) solid else tintedSurface(solid, dark, 1.35f)
+    val fg = if (filled) (if (dark) Color(0xFF171925) else Color(0xFFFFFEFC)) else readableTint(solid, dark)
     Box(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(size * 0.32f))
-            .background(if (filled) tint else tint.copy(alpha = 0.14f)),
+            .background(bg),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (filled) Color.White else tint,
+            tint = fg,
             modifier = Modifier.size(iconSize)
         )
     }
@@ -106,16 +112,20 @@ fun HeaderAction(icon: ImageVector, contentDescription: String, onClick: () -> U
     IconButton(onClick = onClick) { Icon(icon, contentDescription = contentDescription, tint = tint) }
 }
 
-/** برچسب کوچک کپسولی */
+/** برچسب کوچک کپسولی؛ زمینهٔ مات هم‌رنگ با متن خوانای آن */
 @Composable
 fun TagChip(text: String, tint: Color = LocalGlassTokens.current.accent, modifier: Modifier = Modifier) {
+    val dark = LocalGlassTokens.current.isDark
+    val solid = tint.copy(alpha = 1f)
+    val bg = tintedSurface(solid, dark, 1.25f)
+    val fg = readableTint(solid, dark)
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp),
-        color = tint,
+        color = fg,
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(tint.copy(alpha = 0.12f))
+            .background(bg)
             .padding(horizontal = 10.dp, vertical = 4.dp)
     )
 }

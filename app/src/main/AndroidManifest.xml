@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <!-- ضبط ویس و تبدیل گفتار به متن روی زمان‌دار -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- هوا فقط پس از لمس کاربر برای روز انتخاب‌شده؛ بدون موقعیت در پس‌زمینه -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <queries>
         <intent>

@@ -60,6 +60,8 @@ import ir.zamandar.core.designsystem.component.GlassIconButton
 import ir.zamandar.core.designsystem.component.IconBubble
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.domain.calendar.Hafez
 import ir.zamandar.core.domain.calendar.Hafez.HafezFal
 import ir.zamandar.core.domain.calendar.Occasion
@@ -75,6 +77,7 @@ import ir.zamandar.core.domain.format.Formatters
 import ir.zamandar.core.domain.model.CalendarSystem
 import ir.zamandar.core.domain.model.Entry
 import ir.zamandar.core.domain.model.EntryFormat
+import ir.zamandar.core.domain.model.WeatherRecord
 
 /**
  * تب «تاریخ»: تقویم ماهانه شمسی (یا میلادی بر اساس تنظیمات) با نشان تعداد ثبت در هر روز،
@@ -90,7 +93,13 @@ fun CalendarScreen(
     onCreateOnDay: (Long) -> Unit,
     modifier: Modifier = Modifier,
     prayerCity: String = "",
-    onPrayerCityChange: (String) -> Unit = {}
+    onPrayerCityChange: (String) -> Unit = {},
+    weatherRecords: List<WeatherRecord> = emptyList(),
+    weatherBusy: Boolean = false,
+    weatherMessage: String? = null,
+    onWeatherUseLocation: (Long) -> Unit = {},
+    onWeatherManualCity: (Long, Double, Double, String) -> Unit = { _, _, _, _ -> },
+    onWeatherMessageClear: () -> Unit = {}
 ) {
     val tokens = LocalGlassTokens.current
     val todayJalali = remember(today) { PersianCalendar.epochDayToJalali(today) }
@@ -108,7 +117,11 @@ fun CalendarScreen(
     val listState = androidx.compose.foundation.rememberScrollState()
 
     // وقتی روز انتخاب‌شده عوض شود، صفحه به بالای کارت‌های آن روز برمی‌گردد
-    androidx.compose.runtime.LaunchedEffect(selectedDay) { listState.scrollTo(0) }
+    androidx.compose.runtime.LaunchedEffect(selectedDay) {
+        listState.scrollTo(0)
+        if (selectedDay != today) onWeatherMessageClear()
+    }
+    val weatherRecord = weatherRecords.firstOrNull { it.epochDay == selectedDay }
 
     val monthLength = PersianCalendar.jalaliMonthLength(year.toInt(), month)
     val firstOffset = PersianCalendar.firstWeekdayOffsetOfJalaliMonth(year.toInt(), month)
@@ -156,9 +169,21 @@ fun CalendarScreen(
                 )
             }
             GlassIconButton(onClick = { selectedDay = today; year = todayJalali.first.toLong(); month = todayJalali.second }, tint = tokens.accent) {
-                Text("امروز", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                Text("امروز", style = MaterialTheme.typography.labelMedium, color = readableTint(tokens.accent, tokens.isDark))
             }
         }
+
+        WeatherCard(
+            selectedDay = selectedDay,
+            today = today,
+            record = weatherRecord,
+            busy = weatherBusy,
+            message = weatherMessage,
+            persianDigits = persianDigits,
+            onUseLocation = onWeatherUseLocation,
+            onManualCity = onWeatherManualCity,
+            onClearMessage = onWeatherMessageClear
+        )
 
         // فال حافظ کوچک بالای تقویم؛ با لمس، شرح بیت در پنجرهٔ شیشه‌ای باز می‌شود
         HafezFalCard(
@@ -285,7 +310,7 @@ fun CalendarScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 2.dp)) {
                     Icon(Icons.Filled.Add, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("ثبت در این روز", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                    Text("ثبت در این روز", style = MaterialTheme.typography.labelMedium, color = readableTint(tokens.accent, tokens.isDark))
                 }
             }
         }
@@ -363,8 +388,9 @@ fun CalendarScreen(
 
 @Composable
 private fun SquareIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+    val tokens = LocalGlassTokens.current
     Box(
-        Modifier.size(38.dp).clip(CircleShape).background(LocalGlassTokens.current.accent.copy(alpha = 0.10f)).clickable(onClick = onClick),
+        Modifier.size(38.dp).clip(CircleShape).background(tintedSurface(tokens.accent, tokens.isDark, 1.6f)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) { content() }
 }
@@ -385,7 +411,7 @@ private fun CalendarDayCell(
     val tokens = LocalGlassTokens.current
     val bg = when {
         isSelected -> tokens.accent
-        isToday -> tokens.accent.copy(alpha = 0.16f)
+        isToday -> tintedSurface(tokens.accent, tokens.isDark, 1.8f)
         else -> Color.Transparent
     }
     val textColor = when {
@@ -396,7 +422,7 @@ private fun CalendarDayCell(
     Box(modifier.aspectRatio(0.92f).padding(2.dp), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(bg)
-                .then(if (isToday && !isSelected) Modifier.border(1.dp, tokens.accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp)) else Modifier)
+                .then(if (isToday && !isSelected) Modifier.border(1.dp, tokens.accent, RoundedCornerShape(14.dp)) else Modifier)
                 .clickable(onClick = onClick),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -423,7 +449,7 @@ private fun CalendarDayCell(
                     text = "✦",
                     fontSize = 8.sp,
                     lineHeight = 9.sp,
-                    color = if (isSelected) Color.White else if (isHoliday) Color(0xFFD9534F) else tokens.accent.copy(alpha = 0.80f),
+                    color = if (isSelected) Color.White else if (isHoliday) Color(0xFFD9534F) else readableTint(tokens.accent, tokens.isDark),
                     modifier = Modifier.height(9.dp)
                 )
             }
@@ -467,7 +493,7 @@ private fun DayOccasionsCard(occasions: List<Occasion>, persianDigits: Boolean, 
                     val holiday = o.isHoliday
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                            .background(if (holiday) Color(0xFFD9534F).copy(alpha = 0.10f) else accent.copy(alpha = 0.07f))
+                            .background(if (holiday) tintedSurface(Color(0xFFD9534F), LocalGlassTokens.current.isDark, 1.1f) else tintedSurface(accent, LocalGlassTokens.current.isDark, 0.8f))
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -477,14 +503,14 @@ private fun DayOccasionsCard(occasions: List<Occasion>, persianDigits: Boolean, 
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFD9534F),
-                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFD9534F).copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 2.dp)
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(tintedSurface(Color(0xFFD9534F), LocalGlassTokens.current.isDark, 1.8f)).padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             } else {
                                 Text(
                                     text = if (o.calendar == OccasionCalendar.HIJRI) "قمری" else if (o.calendar == OccasionCalendar.GREGORIAN) "میلادی" else "ایران",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = accent,
-                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(accent.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 2.dp)
+                                    color = readableTint(accent, LocalGlassTokens.current.isDark),
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(tintedSurface(accent, LocalGlassTokens.current.isDark, 1.5f)).padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                             Spacer(Modifier.width(6.dp))
@@ -545,7 +571,7 @@ private fun PickerChip(label: String, selected: Boolean, accent: Color, onClick:
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) accent else accent.copy(alpha = 0.08f)
+        color = if (selected) readableTint(accent, LocalGlassTokens.current.isDark) else tintedSurface(accent, LocalGlassTokens.current.isDark, 0.9f)
     ) {
         Text(
             text = label,
@@ -577,7 +603,7 @@ private fun HafezFalCard(fal: HafezFal, accent: Color, onClick: () -> Unit, onNe
                     "فال حافظ",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = accent,
+                    color = readableTint(accent, LocalGlassTokens.current.isDark),
                     modifier = Modifier.weight(1f)
                 )
                 Text(
@@ -638,13 +664,13 @@ private fun HafezFalDialog(fal: HafezFal, persianDigits: Boolean, onNewFal: () -
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(12.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(accent.copy(alpha = 0.18f)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "شرح بیت",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = accent,
+                    color = readableTint(accent, LocalGlassTokens.current.isDark),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(4.dp))
@@ -665,7 +691,7 @@ private fun HafezFalDialog(fal: HafezFal, persianDigits: Boolean, onNewFal: () -
                         text = "فال دیگر",
                         modifier = Modifier.weight(1f),
                         onClick = onNewFal,
-                        colors = listOf(accent, accent.copy(alpha = 0.72f)),
+                        colors = listOf(accent),
                         height = 56.dp
                     )
                     GlassPillAccentButton("بستن", accent, onDismiss, Modifier.weight(1f))
@@ -680,16 +706,17 @@ private fun HafezFalDialog(fal: HafezFal, persianDigits: Boolean, onNewFal: () -
 /** دکمهٔ کپسولی بزرگ با زمینهٔ کم‌رنگ؛ ارتفاع ۵۶dp برای لمس راحت. */
 @Composable
 private fun GlassPillAccentButton(text: String, accent: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val dark = LocalGlassTokens.current.isDark
     Box(
         modifier
             .height(56.dp)
             .clip(RoundedCornerShape(50))
-            .background(accent.copy(alpha = 0.14f))
-            .border(1.5.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(50))
+            .background(tintedSurface(accent, dark, 1.6f))
+            .border(1.5.dp, accent, RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center
-    ) { Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = accent) }
+    ) { Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = readableTint(accent, dark)) }
 }
 
 /* ============================ اوقات شرعی ============================ */
@@ -697,6 +724,7 @@ private fun GlassPillAccentButton(text: String, accent: Color, onClick: () -> Un
 /** نوار باریک اوقات شرعی زیر فال: اذان بعدی و ساعت آن برای شهر انتخاب‌شده؛ لمس = جدول کامل اوقات امروز. */
 @Composable
 private fun PrayerStrip(next: Pair<String, java.time.ZonedDateTime>?, persianDigits: Boolean, is24h: Boolean, accent: Color, cityName: String = "تهران", onClick: () -> Unit) {
+    val readable = readableTint(accent, LocalGlassTokens.current.isDark)
     GlassCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         cornerRadius = 24.dp,
@@ -713,10 +741,10 @@ private fun PrayerStrip(next: Pair<String, java.time.ZonedDateTime>?, persianDig
                     text = "‏" + Formatters.digits(next.first.replace("اذان ", ""), persianDigits) + "  " + Formatters.digits(clockLabel(next.second, is24h), persianDigits),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = accent
+                    color = readable
                 )
             } else {
-                Text("مشاهدهٔ اوقات", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = accent)
+                Text("مشاهدهٔ اوقات", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = readable)
             }
         }
     }
@@ -737,6 +765,8 @@ private fun clockLabel(t: java.time.ZonedDateTime, is24h: Boolean): String {
 @Composable
 private fun PrayerTimesDialog(times: PrayerTimesData?, dateLabel: String, persianDigits: Boolean, is24h: Boolean, city: PrayerTimes.City, onPickCity: (String) -> Unit, onDismiss: () -> Unit) {
     val accent = LocalGlassTokens.current.accent
+    val dark = LocalGlassTokens.current.isDark
+    val readableAccent = readableTint(accent, dark)
     val now = remember(times, city) { java.time.ZonedDateTime.now(ZoneId.systemDefault()) }
     var showCityPicker by remember { mutableStateOf(false) }
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
@@ -755,29 +785,29 @@ private fun PrayerTimesDialog(times: PrayerTimesData?, dateLabel: String, persia
                 Row(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(accent.copy(alpha = 0.10f))
+                        .background(tintedSurface(accent, dark, 1.3f))
                         .clickable { showCityPicker = true }
                         .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("شهر", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(city.name + " · " + city.province, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = accent)
+                        Text(city.name + " · " + city.province, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = readableAccent)
                     }
-                    Text("تغییر شهر ▾", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = accent)
+                    Text("تغییر شهر ▾", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = readableAccent)
                 }
                 Spacer(Modifier.height(10.dp))
                 if (times == null) {
                     Text("اوقات شرعی برای این موقعیت قابل محاسبه نیست.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     val rows = listOf(
-                        Triple("اذان صبح", times.fajr, accent),
+                        Triple("اذان صبح", times.fajr, readableAccent),
                         Triple("طلوع آفتاب", times.sunrise, MaterialTheme.colorScheme.onSurfaceVariant),
-                        Triple("اذان ظهر", times.dhuhr, accent),
-                        Triple("اذان عصر", times.asr, accent),
+                        Triple("اذان ظهر", times.dhuhr, readableAccent),
+                        Triple("اذان عصر", times.asr, readableAccent),
                         Triple("غروب آفتاب", times.sunset, MaterialTheme.colorScheme.onSurfaceVariant),
-                        Triple("اذان مغرب", times.maghrib, accent),
-                        Triple("اذان عشاء", times.isha, accent),
+                        Triple("اذان مغرب", times.maghrib, readableAccent),
+                        Triple("اذان عشاء", times.isha, readableAccent),
                         Triple("نیمه‌شب شرعی", times.midnight, MaterialTheme.colorScheme.onSurfaceVariant)
                     )
                     rows.forEachIndexed { i, (name, time, color) ->
@@ -786,11 +816,11 @@ private fun PrayerTimesDialog(times: PrayerTimesData?, dateLabel: String, persia
                         Row(
                             Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (nextOne) accent.copy(alpha = 0.12f) else Color.Transparent)
+                                .background(if (nextOne) tintedSurface(accent, dark, 1.4f) else Color.Transparent)
                                 .padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(if (passed) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f) else color))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(if (passed) MaterialTheme.colorScheme.outline else color))
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 name,
@@ -800,7 +830,7 @@ private fun PrayerTimesDialog(times: PrayerTimesData?, dateLabel: String, persia
                                 modifier = Modifier.weight(1f)
                             )
                             if (nextOne) {
-                                Text("بعدی", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accent)
+                                Text("بعدی", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = readableAccent)
                                 Spacer(Modifier.width(8.dp))
                             }
                             Text(
@@ -825,7 +855,7 @@ private fun PrayerTimesDialog(times: PrayerTimesData?, dateLabel: String, persia
                     text = "بستن",
                     modifier = Modifier.fillMaxWidth(),
                     onClick = onDismiss,
-                    colors = listOf(accent, accent.copy(alpha = 0.72f)),
+                    colors = listOf(accent),
                     height = 56.dp
                 )
             }
@@ -863,6 +893,8 @@ private fun normalizeCityQuery(input: String): String {
 /** فهرست کامل شهرهای ایران (بیش از ۱۳۰۰ شهر) با جست‌وجوی نام شهر یا استان. */
 @Composable
 private fun PrayerCityPickerDialog(current: PrayerTimes.City, persianDigits: Boolean, accent: Color, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val dark = LocalGlassTokens.current.isDark
+    val readableAccent = readableTint(accent, dark)
     var query by remember { mutableStateOf("") }
     val filtered = remember(query) {
         val q = normalizeCityQuery(query)
@@ -889,9 +921,9 @@ private fun PrayerCityPickerDialog(current: PrayerTimes.City, persianDigits: Boo
                             Text("شهر را جست‌وجو کنید یا از فهرست برگزینید", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Box(
-                            Modifier.size(44.dp).clip(CircleShape).background(accent.copy(alpha = 0.12f)).clickable(onClick = onDismiss),
+                            Modifier.size(44.dp).clip(CircleShape).background(tintedSurface(accent, dark, 1.6f)).clickable(onClick = onDismiss),
                             contentAlignment = Alignment.Center
-                        ) { Text("✕", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = accent) }
+                        ) { Text("✕", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = readableAccent) }
                     }
                     Spacer(Modifier.height(12.dp))
                     BasicTextField(
@@ -902,7 +934,7 @@ private fun PrayerCityPickerDialog(current: PrayerTimes.City, persianDigits: Boo
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
                             Box(
-                                Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(18.dp)).background(accent.copy(alpha = 0.08f)).padding(horizontal = 14.dp),
+                                Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(18.dp)).background(tintedSurface(accent, dark, 1.0f)).padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.CenterStart
                             ) {
                                 if (query.isEmpty()) {
@@ -932,16 +964,16 @@ private fun PrayerCityPickerDialog(current: PrayerTimes.City, persianDigits: Boo
                                 Row(
                                     Modifier.fillMaxWidth().padding(vertical = 3.dp)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
+                                        .background(if (selected) tintedSurface(accent, dark, 1.8f) else Color.Transparent)
                                         .clickable { onPick(PrayerTimes.cityKey(c)) }
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(c.name, style = MaterialTheme.typography.titleSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold, color = if (selected) accent else MaterialTheme.colorScheme.onSurface)
+                                        Text(c.name, style = MaterialTheme.typography.titleSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold, color = if (selected) readableAccent else MaterialTheme.colorScheme.onSurface)
                                         Text(c.province, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    if (selected) Text("✓ انتخاب فعلی", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accent)
+                                    if (selected) Text("✓ انتخاب فعلی", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = readableAccent)
                                 }
                             }
                         }

@@ -11,7 +11,7 @@ import net.zetetic.database.sqlcipher.SQLiteOpenHelper
  */
 object ZamanDarDatabase {
     const val DB_NAME = "zamandar.db"
-    const val DB_VERSION = 6
+    const val DB_VERSION = 7
 
     private var helper: Helper? = null
 
@@ -74,6 +74,8 @@ object ZamanDarDatabase {
         db.rawExecSQL("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         db.rawExecSQL("CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, entryId TEXT, name TEXT, storedPath TEXT, mime TEXT, kind TEXT, createdMillis INTEGER)")
         db.rawExecSQL("CREATE TABLE IF NOT EXISTS reminder_events (id INTEGER PRIMARY KEY AUTOINCREMENT, entryId TEXT, triggerAtMillis INTEGER, firedAtMillis INTEGER)")
+        // نسخه ۷: هوای ثبت‌شدهٔ هر روز (JSON) در همان پایگاه داده رمزنگاری‌شده؛ روی نصب‌های قبلی هم idempotent ساخته می‌شود.
+        db.rawExecSQL("CREATE TABLE IF NOT EXISTS weather_days (epochDay INTEGER PRIMARY KEY, json TEXT NOT NULL, updatedAtMillis INTEGER NOT NULL DEFAULT 0)")
     }
 
     /**

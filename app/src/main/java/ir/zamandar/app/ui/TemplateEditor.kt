@@ -54,6 +54,8 @@ import ir.zamandar.core.designsystem.component.IconBubble
 import ir.zamandar.core.designsystem.component.PageHeader
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.domain.model.AppSettings
 import ir.zamandar.core.domain.model.Entry
 import ir.zamandar.core.domain.model.EntryFormat
@@ -98,7 +100,7 @@ fun TemplateEditorScreen(
         Spacer(Modifier.height(4.dp))
 
         // پیش‌نمایش
-        GlassCard(tint = Color(EntryFormat.parseColor(colorHex)), alpha = 0.32f, borderColor = Color(EntryFormat.parseColor(colorHex)).copy(alpha = 0.3f), cornerRadius = 24.dp) {
+        GlassCard(tint = Color(EntryFormat.parseColor(colorHex)), alpha = 0.32f, borderColor = Color(EntryFormat.parseColor(colorHex)), cornerRadius = 24.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBubble(icon = ZamanIcons.forName(icon), tint = Color(EntryFormat.parseColor(colorHex)), size = 46.dp)
                 Spacer(Modifier.width(12.dp))
@@ -171,9 +173,9 @@ fun TemplateEditorScreen(
             AppIcons.choices.forEach { (key, label) ->
                 val selected = icon == key
                 Box(
-                    Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) tokens.accent else tokens.accent.copy(alpha = 0.10f)).clickable { icon = key },
+                    Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) tokens.accent else tintedSurface(tokens.accent, tokens.isDark, 1.5f)).clickable { icon = key },
                     contentAlignment = Alignment.Center
-                ) { Icon(ZamanIcons.forName(key), contentDescription = label, tint = if (selected) Color.White else tokens.accent, modifier = Modifier.size(20.dp)) }
+                ) { Icon(ZamanIcons.forName(key), contentDescription = label, tint = if (selected) Color.White else readableTint(tokens.accent, tokens.isDark), modifier = Modifier.size(20.dp)) }
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -275,7 +277,7 @@ private fun EditorField(value: String, onValueChange: (String) -> Unit, placehol
     val tokens = LocalGlassTokens.current
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(if (tokens.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.55f))
+            .background(if (tokens.isDark) Color(0xFF202331) else Color(0xFFF1EDF4))
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -297,7 +299,7 @@ private fun FieldEditorRow(index: Int, field: FieldDef, onChange: (FieldDef) -> 
         Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("فیلد ${index + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                Box(Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFFD9534F).copy(alpha = 0.12f)).clickable(onClick = onRemove), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(tintedSurface(Color(0xFFD9534F), tokens.isDark, 1.5f)).clickable(onClick = onRemove), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.Close, contentDescription = "حذف فیلد", tint = Color(0xFFD9534F), modifier = Modifier.size(15.dp))
                 }
             }

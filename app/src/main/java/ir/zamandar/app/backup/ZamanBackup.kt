@@ -9,6 +9,7 @@ import ir.zamandar.core.domain.model.BackupPayload
 import ir.zamandar.core.domain.model.Entry
 import ir.zamandar.core.domain.model.Template
 import ir.zamandar.core.domain.model.VaultItem
+import ir.zamandar.core.domain.model.WeatherRecord
 import java.io.File
 import java.util.Base64
 import java.util.UUID
@@ -21,7 +22,7 @@ import java.util.UUID
 object ZamanBackup {
     /** سقف کل حجم خام فایل‌های یک بسته، برای جلوگیری از پر شدن حافظهٔ برنامه هنگام ساخت رشتهٔ Base64 */
     const val MAX_TOTAL_BYTES: Long = 160L * 1024 * 1024
-    const val FORMAT_VERSION: Int = 2
+    const val FORMAT_VERSION: Int = 3
 
     class TooLargeException(message: String) : Exception(message)
 
@@ -30,7 +31,8 @@ object ZamanBackup {
         entries: List<Entry>,
         templates: List<Template>,
         settings: AppSettings,
-        vaultItems: List<VaultItem>
+        vaultItems: List<VaultItem>,
+        weatherDays: List<WeatherRecord> = emptyList()
     ): BackupPayload {
         var total = 0L
         fun read(path: String, name: String, mime: String): BackupFile? {
@@ -69,7 +71,8 @@ object ZamanBackup {
             settings = settings,
             attachmentFiles = attachmentFiles.values.toList(),
             vaultItems = vaultItems,
-            vaultFiles = vaultFiles.values.toList()
+            vaultFiles = vaultFiles.values.toList(),
+            weatherDays = weatherDays
         )
     }
 

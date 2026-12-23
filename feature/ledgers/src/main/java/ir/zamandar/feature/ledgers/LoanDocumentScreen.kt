@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +64,8 @@ import ir.zamandar.core.designsystem.component.PageHeader
 import ir.zamandar.core.designsystem.component.TagChip
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.domain.calendar.PersianCalendar
 import ir.zamandar.core.domain.format.Formatters
 import ir.zamandar.core.domain.model.CalendarSystem
@@ -137,7 +140,7 @@ fun LoanDocumentScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item("loanHero") {
-                GlassCard(tint = tint, alpha = 0.30f, borderColor = tint.copy(alpha = 0.30f), cornerRadius = 24.dp) {
+                GlassCard(tint = tint, alpha = 0.30f, borderColor = tint, cornerRadius = 24.dp) {
                     Column(Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconBubble(icon = ZamanIcons.forName(template.icon), tint = tint, size = 46.dp)
@@ -392,9 +395,10 @@ private fun DeleteLoanDialog(
 
 @Composable
 private fun StatBox(title: String, value: String, tint: Color, modifier: Modifier = Modifier) {
-    Box(modifier.clip(RoundedCornerShape(14.dp)).background(tint.copy(alpha = 0.12f)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.4f
+    Box(modifier.clip(RoundedCornerShape(14.dp)).background(tintedSurface(tint, dark, 1.4f)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tint)
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = readableTint(tint, dark))
             Text(title, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
@@ -402,7 +406,8 @@ private fun StatBox(title: String, value: String, tint: Color, modifier: Modifie
 
 @Composable
 private fun ProgressBar(fraction: Float, tint: Color) {
-    Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)).background(tint.copy(alpha = 0.15f))) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.4f
+    Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)).background(tintedSurface(tint, dark, 0.8f))) {
         Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(10.dp).clip(RoundedCornerShape(50)).background(tint))
     }
 }
@@ -427,7 +432,7 @@ private fun LoanCard(
 ) {
     val next = group.nextDue
     val nextNo = next?.let { e -> group.installments.indexOf(e) + 1 }
-    GlassCard(cornerRadius = 24.dp, tint = tint, alpha = 0.28f, borderColor = tint.copy(alpha = 0.28f), contentPadding = PaddingValues(14.dp)) {
+    GlassCard(cornerRadius = 24.dp, tint = tint, alpha = 0.28f, borderColor = tint, contentPadding = PaddingValues(14.dp)) {
         Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBubble(icon = ZamanIcons.forName("coins"), tint = tint, size = 42.dp, iconSize = 20.dp)
@@ -568,17 +573,18 @@ private fun InstallmentRow(
     onToggleReminder: () -> Unit
 ) {
     val paidAt = LoanInsights.fieldOf(entry, LoanInsights.F_PAID_AT).toLongOrNull()
-    val bg = if (entry.done) Color(0xFF2E9D6A).copy(alpha = 0.12f) else Color.White.copy(alpha = if (LocalGlassTokens.current.isDark) 0.05f else 0.45f)
+    val dark = LocalGlassTokens.current.isDark
+    val bg = if (entry.done) tintedSurface(Color(0xFF2E9D6A), dark, 1.5f) else MaterialTheme.colorScheme.surfaceVariant
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg).padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(if (entry.done) Color(0xFF2E9D6A) else tint.copy(alpha = 0.15f)).clickable(onClick = onToggle),
+            Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(if (entry.done) Color(0xFF2E9D6A) else tintedSurface(tint, dark, 1.8f)).clickable(onClick = onToggle),
             contentAlignment = Alignment.Center
         ) {
             if (entry.done) Icon(Icons.Filled.Check, contentDescription = "پرداخت‌شده", tint = Color.White, modifier = Modifier.size(17.dp))
-            else Text(Formatters.digits(number.toString(), persianDigits), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = tint)
+            else Text(Formatters.digits(number.toString(), persianDigits), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = readableTint(tint, dark))
         }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f).clickable { onOpenEntry(entry) }) {
@@ -601,12 +607,12 @@ private fun InstallmentRow(
         Column(horizontalAlignment = Alignment.End) {
             Text(Formatters.formatMoney(entry.amount ?: 0.0, "", persianDigits), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (entry.done) Color(0xFF2E9D6A) else tint)
             Box(
-                Modifier.padding(top = 3.dp).clip(RoundedCornerShape(50)).background((if (entry.reminderAtMillis != null) tint.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))).clickable(onClick = onToggleReminder).padding(horizontal = 8.dp, vertical = 4.dp)
+                Modifier.padding(top = 3.dp).clip(RoundedCornerShape(50)).background(if (entry.reminderAtMillis != null) tintedSurface(tint, dark, 1.8f) else MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onToggleReminder).padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Notifications, contentDescription = "یادآور قسط", tint = if (entry.reminderAtMillis != null) tint else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(12.dp))
+                    Icon(Icons.Filled.Notifications, contentDescription = "یادآور قسط", tint = if (entry.reminderAtMillis != null) readableTint(tint, dark) else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(12.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text(if (entry.reminderAtMillis != null) "روشن" else "خاموش", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = if (entry.reminderAtMillis != null) tint else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (entry.reminderAtMillis != null) "روشن" else "خاموش", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = if (entry.reminderAtMillis != null) readableTint(tint, dark) else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -665,8 +671,8 @@ private fun LoanEditorDialog(
                             Text(if (editing) "ویرایش وام" else "ثبت وام جدید", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                             Text(if (editing) "مشخصات و اقساط را به‌روز کن؛ سابقهٔ پرداخت حفظ می‌شود" else "مشخصات وام را وارد کن؛ اقساط خودکار ساخته می‌شوند", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Box(Modifier.size(30.dp).clip(CircleShape).background(tint.copy(alpha = 0.12f)).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Close, contentDescription = "بستن", tint = tint, modifier = Modifier.size(17.dp))
+                        Box(Modifier.size(30.dp).clip(CircleShape).background(tintedSurface(tint, tokens.isDark, 1.6f)).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Close, contentDescription = "بستن", tint = readableTint(tint, tokens.isDark), modifier = Modifier.size(17.dp))
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -706,7 +712,7 @@ private fun LoanEditorDialog(
                     LoanField("توضیح (اختیاری)", note, { note = it }, "مثلاً برای خرید خانه")
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
-                            Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)).background(if (remind) tint else tint.copy(alpha = 0.14f)).clickable { remind = !remind },
+                            Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)).background(if (remind) tint else tintedSurface(tint, tokens.isDark, 1.8f)).clickable { remind = !remind },
                             contentAlignment = Alignment.Center
                         ) { if (remind) Icon(Icons.Filled.Check, contentDescription = "فعال", tint = Color.White, modifier = Modifier.size(15.dp)) }
                         Spacer(Modifier.width(8.dp))
@@ -796,7 +802,7 @@ private fun LoanField(label: String, value: String, onChange: (String) -> Unit, 
         LabelText(label)
         Box(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(if (tokens.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.60f))
+                .background(if (tokens.isDark) Color(0xFF202331) else Color(0xFFF1EDF4))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -86,18 +86,23 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ir.zamandar.app.ZamanViewModel
+import ir.zamandar.app.weather.DeviceLocation
+import ir.zamandar.core.domain.model.WeatherRecord
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import ir.zamandar.app.BuildConfig
 import ir.zamandar.app.notifications.ReminderNotifier
-import ir.zamandar.app.ZamanViewModel
+import ir.zamandar.app.weather.WeatherUnavailable
 import ir.zamandar.core.designsystem.component.GlassBackground
 import ir.zamandar.core.designsystem.component.GlassCard
 import ir.zamandar.core.designsystem.component.PageHeader
@@ -106,6 +111,9 @@ import ir.zamandar.core.designsystem.theme.LocalGlassTokens
 import ir.zamandar.core.designsystem.theme.LocalMotion
 import ir.zamandar.core.designsystem.theme.ZamanDarTheme
 import ir.zamandar.core.designsystem.theme.backgroundGradient
+import ir.zamandar.core.designsystem.theme.blendColors
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.designsystem.theme.fontFamilyFor
 import ir.zamandar.core.domain.calendar.PersianCalendar
 import ir.zamandar.core.domain.model.AppLanguage
@@ -136,7 +144,7 @@ enum class MainTab(val title: String, val icon: ImageVector) {
 }
 
 /**
- * ریشه رابط کاربری: تم، پس‌زمینه زنده، محتوای تب فعال، ناوبری شیشه‌ای پایین
+ * ریشه رابط کاربری: تم، پس‌زمینهٔ مات با نقش‌های هندسی، محتوای تب فعال، ناوبری پایین
  * و شیت ساخت/ویرایش زمان‌دار. جهت کل رابط راست‌به‌چپ است.
  * جابه‌جایی بین چهار تب اصلی با سوئیپ چپ/راست ممکن است و یک BackHandler واحد
  * همه لایه‌ها را به ترتیب اولویت می‌بندد.
@@ -146,6 +154,7 @@ fun ZamanRoot(vm: ZamanViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val entries by vm.entries.collectAsStateWithLifecycle()
     val templates by vm.templates.collectAsStateWithLifecycle()
+    val weatherRecords by vm.weatherRecords.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -289,6 +298,136 @@ fun ZamanRoot(vm: ZamanViewModel) {
                 }
             }
 
+            // هوا فقط با درخواست کاربر و برای روز انتخاب‌شده دریافت و پس از موفقیت ذخیره می‌شود.
+            var weatherBusy by remember { mutableStateOf(false) }
+            var weatherMessage by remember { mutableStateOf<String?>(null) }
+            var pendingWeatherEpoch by remember { mutableStateOf<Long?>(null) }
+
+            fun reportWeatherFailure(error: Throwable?) {
+                weatherMessage = when (error) {
+                    is WeatherUnavailable -> error.message
+                    else -> "دریافت هوا ناموفق بود؛ اتصال اینترنت را بررسی کن یا کمی بعد دوباره تلاش کن."
+                }?.takeIf { it.isNotBlank() } ?: "دریافت هوا ناموفق بود؛ دوباره تلاش کن."
+            }
+
+            suspend fun fetchWeatherFromCurrentLocation(epochDay: Long) {
+                try {
+                    val point = withContext(Dispatchers.IO) { DeviceLocation.current(context) }.getOrElse { error ->
+                        reportWeatherFailure(error)
+                        return
+                    }
+                    val label = withContext(Dispatchers.Default) {
+                        DeviceLocation.nearestCityName(point.latitude, point.longitude)
+                    }
+                    val result = vm.fetchAndSaveWeather(
+                        latitude = point.latitude,
+                        longitude = point.longitude,
+                        locationName = label,
+                        epochDay = epochDay,
+                        manual = false
+                    )
+                    val saved = result.getOrNull()
+                    if (saved != null) {
+                        val dayLabel = if (epochDay == PersianCalendar.todayEpochDay()) "امروز" else "این روز"
+                        weatherMessage = if (saved.isArchive) "هوای این روز از آرشیو دریافت شد و روی همین دستگاه ذخیره ماند."
+                        else "هوای «${saved.locationName}» برای $dayLabel ثبت و روی همین دستگاه ذخیره شد."
+                    } else reportWeatherFailure(result.exceptionOrNull())
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (error: Throwable) {
+                    reportWeatherFailure(error)
+                } finally {
+                    weatherBusy = false
+                }
+            }
+
+            fun requestWeatherAt(
+                epochDay: Long,
+                latitude: Double,
+                longitude: Double,
+                name: String,
+                manual: Boolean
+            ) {
+                if (weatherBusy) return
+                if (epochDay > PersianCalendar.todayEpochDay()) {
+                    weatherMessage = "هوای روزهای آینده هنوز ثبت نمی‌شود؛ فقط امروز و گذشته را می‌توانی دریافت کنی."
+                    return
+                }
+                weatherBusy = true
+                weatherMessage = null
+                scope.launch {
+                    try {
+                        val result = vm.fetchAndSaveWeather(
+                            latitude = latitude,
+                            longitude = longitude,
+                            locationName = name,
+                            epochDay = epochDay,
+                            manual = manual
+                        )
+                        val saved = result.getOrNull()
+                        if (saved != null) {
+                            weatherMessage = if (manual) "هوای «${saved.locationName}» ثبت و روی همین دستگاه برای این روز ذخیره شد."
+                            else "هوای «${saved.locationName}» به‌روزرسانی و ذخیره شد."
+                        } else reportWeatherFailure(result.exceptionOrNull())
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (error: Throwable) {
+                        reportWeatherFailure(error)
+                    } finally {
+                        weatherBusy = false
+                    }
+                }
+            }
+
+            val weatherLocationLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) { grants ->
+                val epochDay = pendingWeatherEpoch
+                pendingWeatherEpoch = null
+                if (epochDay == null) {
+                    weatherBusy = false
+                } else {
+                    val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                        grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+                        context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                        context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        scope.launch { fetchWeatherFromCurrentLocation(epochDay) }
+                    } else {
+                        weatherBusy = false
+                        weatherMessage = "اجازهٔ موقعیت داده نشد؛ می‌توانی شهر را دستی انتخاب کنی."
+                    }
+                }
+            }
+
+            fun requestWeatherFromLocation(epochDay: Long) {
+                if (weatherBusy) return
+                if (epochDay > PersianCalendar.todayEpochDay()) {
+                    weatherMessage = "هوای روزهای آینده هنوز ثبت نمی‌شود؛ فقط امروز و گذشته را می‌توانی دریافت کنی."
+                    return
+                }
+                val granted = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                    context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    weatherBusy = true
+                    weatherMessage = null
+                    scope.launch { fetchWeatherFromCurrentLocation(epochDay) }
+                } else {
+                    pendingWeatherEpoch = epochDay
+                    weatherBusy = true
+                    weatherMessage = null
+                    try {
+                        weatherLocationLauncher.launch(
+                            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                        )
+                    } catch (_: Exception) {
+                        pendingWeatherEpoch = null
+                        weatherBusy = false
+                        weatherMessage = "درخواست مجوز موقعیت ممکن نشد؛ می‌توانی شهر را دستی انتخاب کنی."
+                    }
+                }
+            }
+
             GlassBackground(colors = backgroundGradient(settings.backgroundStyle, dark)) {
                 Box(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -374,19 +513,9 @@ fun ZamanRoot(vm: ZamanViewModel) {
                             ) { page ->
                                 val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).let { kotlin.math.abs(it) }.coerceIn(0f, 1f)
                                 val motion = LocalMotion.current
-                                Box(
-                                    Modifier.fillMaxSize().graphicsLayer {
-                                        if (motion.reduced) {
-                                            alpha = 1f
-                                        } else {
-                                            // محو شدن نرم صفحه‌های کناری هنگام سوئیپ
-                                            alpha = 1f - 0.55f * pageOffset
-                                            val shrink = 1f - 0.025f * pageOffset
-                                            scaleX = shrink
-                                            scaleY = shrink
-                                        }
-                                    }
-                                ) {
+                                // فقط اندازهٔ صفحه کمی تغییر می‌کند؛ آلفا ثابت می‌ماند تا سطح مات نیمه‌شفاف نشود.
+                                val shrink = if (motion.reduced) 1f else 1f - 0.025f * pageOffset
+                                Box(Modifier.fillMaxSize().graphicsLayer { scaleX = shrink; scaleY = shrink }) {
                                     when (MainTab.entries.getOrNull(page) ?: MainTab.HOME) {
                                         MainTab.HOME -> {
                                             val homeState = HomeUiState(
@@ -427,7 +556,13 @@ fun ZamanRoot(vm: ZamanViewModel) {
                                             onOpenEntry = { composer = ComposerState.from(it) },
                                             onCreateOnDay = { epochDay -> composer = ComposerState(dateEpochDay = epochDay) },
                                             prayerCity = settings.prayerCity,
-                                            onPrayerCityChange = { name -> vm.updateSettings { it.copy(prayerCity = name) } }
+                                            onPrayerCityChange = { name -> vm.updateSettings { it.copy(prayerCity = name) } },
+                                            weatherRecords = weatherRecords,
+                                            weatherBusy = weatherBusy,
+                                            weatherMessage = weatherMessage,
+                                            onWeatherUseLocation = { day -> requestWeatherFromLocation(day) },
+                                            onWeatherManualCity = { day, lat, lon, name -> requestWeatherAt(day, lat, lon, name, manual = true) },
+                                            onWeatherMessageClear = { if (!weatherBusy) weatherMessage = null }
                                         )
                                         MainTab.REMINDERS -> RemindersScreen(
                                             entries = entries,
@@ -503,273 +638,114 @@ fun ZamanRoot(vm: ZamanViewModel) {
 private enum class BackupModeName { NONE, BACKUP, EXPORT }
 
 /**
- * ناوبری پایین شیشه‌ای: چهار تب + دکمه برجسته ساخت در وسط.
- * تب فعال با قرص رنگی نرم، آیکون بزرگ‌شده و رنگ هم‌آهنگ اکسنت مشخص می‌شود؛ تغییر تب با
- * انیمیشن فنری و بازخورد لمسی همراه است و با کاهش حرکت، همه‌چیز بی‌انیمیشن می‌ماند.
+ * ناوبری پایین مات و آرام: چهار تب + دکمهٔ ساخت در میانه. زمینهٔ کاغذی/سرمه‌ای یکدست است و
+ * تب فعال فقط با زمینهٔ رنگی ملایم و برچسب پررنگ مشخص می‌شود؛ بدون شیشهٔ شفاف، گرادیان یا هاله.
  */
 @Composable
 private fun BottomNav(current: MainTab, onSelect: (MainTab) -> Unit, onCreate: () -> Unit, modifier: Modifier = Modifier) {
     val tokens = LocalGlassTokens.current
-    val motion = LocalMotion.current
     val haptics = LocalHapticFeedback.current
-    // چهار جایگاه تب (به‌علاوه دکمه + در میانه)؛ ایندکس ۲ جای + است تا حباب از روی آن بپرد.
-    val slotCount = 5
-    val ltr = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Ltr
-    // جایگاه‌ها در مختصات چیدمان (چپ‌به‌راست فیزیکی برای رسم Canvas)
-    fun slotOf(tab: MainTab): Int = when (tab) {
-        MainTab.HOME -> 0
-        MainTab.LEDGERS -> 1
-        MainTab.CALENDAR -> 3
-        MainTab.REMINDERS -> 4
-    }
-    // در LTR جایگاه‌ها همان enum هستند؛ در RTL ترتیب آینه می‌شود تا «خانه» در راست باشد.
-    fun physicalSlot(tab: MainTab): Int = if (ltr) slotOf(tab) else 4 - slotOf(tab)
-    val targetSlot = physicalSlot(current)
-    val bubbleSlot = remember { Animatable(targetSlot.toFloat()) }
-    LaunchedEffect(targetSlot) {
-        if (motion.reduced) bubbleSlot.snapTo(targetSlot.toFloat())
-        else bubbleSlot.animateTo(targetSlot.toFloat(), spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow))
-    }
+    val dark = tokens.isDark
+    val accent = tokens.accent.copy(alpha = 1f)
+    val barColor = if (dark) Color(0xFF171925) else Color(0xFFFFFEFC)
+    val barBorder = if (dark) Color(0xFF2B2E40) else Color(0xFFE5E0EB)
+    val shape = RoundedCornerShape(28.dp)
     val createInteraction = remember { MutableInteractionSource() }
     val createPressed by createInteraction.collectIsPressedAsState()
-    val createScale by animateFloatAsState(if (createPressed) 0.90f else 1f, motion.springy(), label = "createPress")
-    val createPulse by rememberInfiniteTransition(label = "createGlow").animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(motion.scaled(2400), easing = LinearEasing), RepeatMode.Reverse),
-        label = "createGlowAlpha"
+    val createColor by animateColorAsState(
+        targetValue = if (createPressed) blendColors(accent, Color.Black, 0.16f) else accent,
+        label = "createColor"
     )
-    val glowAlpha = if (motion.reduced) 0.55f else createPulse
-    // بال‌ها کوتاه‌تر از دکمهٔ + هستند: ارتفاع بدنه ۶۲dp و دکمه ۷۰dp است تا + از بالا و پایین
-    // بیرون بزند و کمان‌های دو طرفش مماس از لبه‌های بالا و پایین دور آن بپیچند.
-    val barHeight = 62.dp
-    Box(modifier = modifier.fillMaxWidth().height(barHeight)) {
-        // ===== بدنه خمیده نوار: دو بال قرینه که لبه‌های بالا و پایین هر دو با خم نرمِ S به سمت
-        // دکمهٔ + جمع می‌شوند و دور آن می‌پیچند؛ اتصال خم‌ها به خطوط افقی مماس (G1) است. =====
-        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            val path = navBodyPath()
-            // شیشهٔ روشن‌تر و شفاف‌تر: در تم تیره هم زمینهٔ نیمه‌شفاف رنگی با آلفای کمتر
-            val baseAlpha = if (tokens.isDark) 0.62f else 0.72f
-            val c1 = if (tokens.isDark) Color(0xFF4A476E).copy(alpha = baseAlpha) else Color.White.copy(alpha = baseAlpha)
-            val c2 = if (tokens.isDark) Color(0xFF2D2A4A).copy(alpha = baseAlpha + 0.06f) else Color(0xFFE9E5FA).copy(alpha = baseAlpha - 0.06f)
-            drawPath(path, Brush.verticalGradient(listOf(c1, c2)), alpha = 1f)
-            // برق نرم شیشه از لبهٔ بالا (نوار سفید محو) و حاشیهٔ روشن دور بدنه
-            drawPath(
-                path,
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = if (tokens.isDark) 0.16f else 0.42f), Color.Transparent, Color.Transparent),
-                    startY = 0f, endY = size.height * 0.55f
-                ),
-                alpha = 1f
-            )
-            drawPath(path, androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = if (tokens.isDark) 0.30f else 0.85f)), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
-        }
-        // ===== حباب شیشه‌ای تب فعال: دایره‌ای کوچک، کاملاً درون بدنه و دقیقاً پشت آیکون همان تب =====
-        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            val slotW = size.width / slotCount
-            val cx = slotW * (bubbleSlot.value + 0.5f)
-            // مرکز آیکون در NavItem با ارتفاع ۶۲dp حدود ۲۱٫۵dp از بالای نوار است
-            val cy = 21.5.dp.toPx()
-            val radius = 20.dp.toPx()
-            // نزدیک شدن به دکمهٔ +: حباب کم‌رنگ و سپس محو می‌شود و وارث آن خود + است
-            val distance = kotlin.math.abs(bubbleSlot.value - 2f)
-            val presence = ((distance - 0.30f) / 0.60f).coerceIn(0f, 1f)
-            if (presence > 0f) {
-                clipPath(navBodyPath()) {
-                    val center = androidx.compose.ui.geometry.Offset(cx, cy)
-                    val dark = tokens.isDark
-                    // تابش رنگی محدود به همان دایره؛ هیچ هاله‌ای از بدنه بیرون نمی‌زند
-                    drawCircle(Brush.radialGradient(listOf(tokens.accent.copy(alpha = 0.42f * presence), Color.Transparent), center = center, radius = radius), radius = radius, center = center)
-                    // بدنه شیشه‌ای نیمه‌شفاف
-                    drawCircle(
-                        Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = (if (dark) 0.24f else 0.86f) * presence), tokens.accent.copy(alpha = (if (dark) 0.30f else 0.20f) * presence)),
-                            startY = cy - radius, endY = cy + radius
-                        ),
-                        radius = radius, center = center
-                    )
-                    // لبه روشن
-                    drawCircle(androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = (if (dark) 0.46f else 0.95f) * presence)), radius = radius, center = center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx()))
-                    // برق شیشه در بالا-چپ
-                    drawArc(
-                        androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.72f * presence)),
-                        startAngle = 196f, sweepAngle = 64f, useCenter = false,
-                        topLeft = androidx.compose.ui.geometry.Offset(cx - radius * 0.74f, cy - radius * 0.74f),
-                        size = androidx.compose.ui.geometry.Size(radius * 1.48f, radius * 1.48f),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    )
-                    // درخشش کوچک
-                    drawCircle(Color.White.copy(alpha = 0.45f * presence), radius * 0.08f, center = androidx.compose.ui.geometry.Offset(cx - radius * 0.48f, cy - radius * 0.42f))
-                }
-            }
-        }
-        // ===== محتوای قابل لمس: چهار تب و دکمه + =====
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .clip(shape)
+            .background(barColor)
+            .border(1.dp, barBorder, shape)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+    ) {
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             val items: List<MainTab?> = listOf(MainTab.HOME, MainTab.LEDGERS, null, MainTab.CALENDAR, MainTab.REMINDERS)
             items.forEach { tabOrNull ->
-                Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (tabOrNull == null) {
-                        // دکمه + دقیقاً در مرکز نوار می‌نشیند و دو بال خمیده دور آن را گرفته‌اند
+                if (tabOrNull == null) {
+                    Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
                         Box(
                             Modifier
-                                // ۷۰dp بزرگ‌تر از ارتفاع نوار (۶۲dp) است تا از بالا و پایین بیرون بزند
-                                .requiredSize(70.dp)
-                                .graphicsLayer { this.scaleX = createScale; this.scaleY = createScale }
-                                .shadow(16.dp, CircleShape, ambientColor = tokens.accent.copy(alpha = glowAlpha), spotColor = tokens.accent.copy(alpha = glowAlpha))
+                                .size(50.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(tokens.accent, tokens.accent.copy(alpha = 0.72f))))
+                                .background(createColor)
                                 .clickable(interactionSource = createInteraction, indication = null, onClick = onCreate),
                             contentAlignment = Alignment.Center
                         ) {
-                            // درخشش شیشه‌ای روی دکمه
-                            Box(Modifier.matchParentSize().clip(CircleShape).background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.Transparent, Color.Black.copy(alpha = 0.10f)))))
-                            Icon(Icons.Filled.Add, contentDescription = "ساخت زمان‌دار جدید", tint = Color.White, modifier = Modifier.size(32.dp))
+                            Icon(Icons.Filled.Add, contentDescription = "ساخت زمان‌دار جدید", tint = Color.White, modifier = Modifier.size(28.dp))
                         }
-                    } else {
-                        NavItem(tabOrNull, current == tabOrNull, { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(tabOrNull) }, Modifier.fillMaxSize())
                     }
+                } else {
+                    NavItem(
+                        tab = tabOrNull,
+                        selected = current == tabOrNull,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelect(tabOrNull)
+                        },
+                        modifier = Modifier.weight(1f).fillMaxSize()
+                    )
                 }
             }
         }
     }
-}
-
-/**
- * مسیر بدنهٔ نوار پایین: دو بال قرینه که هر کدام مانند یک کپسول با گوشه‌های گرد از بیرون شروع می‌شوند و
- * لبه‌های بالا و پایینشان با خم‌های S (فیلت مماس) به کمانی از دایرهٔ هم‌مرکز با دکمهٔ + می‌رسند و
- * دور آن می‌پیچند. هر خم در نقطهٔ اتصال هم راستا با خم بعدی است (مماس مشترک/G1) و فاصلهٔ کمان با
- * لبهٔ دکمه ثابت است، پس خطوط از بالا و پایین کامل و مماس به + دیده می‌شوند.
- */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.navBodyPath(): androidx.compose.ui.graphics.Path {
-    val w = size.width
-    val h = size.height
-    val result = androidx.compose.ui.graphics.Path()
-    if (w <= 0f || h <= 0f) return result
-    val outer = 30.dp.toPx().coerceAtMost(w / 2f)
-    val cx = w / 2f
-    val cy = h / 2f
-    val cradle = 39.dp.toPx() // شعاع کمان دور دکمه؛ ۴dp بیرون‌تر از شعاع ۳۵dp دکمهٔ +
-    val fillet = 12.dp.toPx()
-    val reach = kotlin.math.sqrt((2f * fillet * (cradle + cy) + cradle * cradle - cy * cy).coerceAtLeast(0f))
-    val t = fillet / (fillet + cradle)
-    val deg = 180f / kotlin.math.PI.toFloat()
-    // نقاط مماس روی حلقهٔ دور دکمه (در مختصات بال چپ)
-    val tangentX = cx - reach + t * reach
-    val dyTop = fillet + t * (cy - fillet) - cy // منفی
-    val dxTop = tangentX - cx // منفی
-    for (left in listOf(true, false)) {
-        fun mx(x: Float): Float = if (left) x else w - x
-        val p = androidx.compose.ui.graphics.Path()
-        // لبهٔ بالایی از گوشهٔ گرد بیرونی تا شروع فیلت
-        val startX = if (left) outer else w - outer
-        val straightTopX = mx(cx - reach)
-        p.moveTo(startX, 0f)
-        p.lineTo(straightTopX, 0f)
-        // فیلت بالایی: دایره‌ای مماس به لبهٔ افقی بالا و مماس بیرونی به کمان دور دکمه
-        val ftx = mx(cx - reach)
-        val fty = fillet
-        val tangentTop = androidx.compose.ui.geometry.Offset(mx(tangentX), cy + dyTop)
-        val topRect = androidx.compose.ui.geometry.Rect(ftx - fillet, fty - fillet, ftx + fillet, fty + fillet)
-        val topRel = kotlin.math.atan2(tangentTop.y - fty, (if (left) 1f else -1f) * (tangentX - (cx - reach))) * deg
-        if (left) p.arcTo(topRect, -90f, 90f + topRel, false)
-        else p.arcTo(topRect, -90f, topRel - 270f, false)
-        // کمان دور دکمه: از نقطهٔ مماس بالا تا نقطهٔ مماس پایین، از سمت بیرونیِ بال
-        val cradleRect = androidx.compose.ui.geometry.Rect(cx - cradle, cy - cradle, cx + cradle, cy + cradle)
-        if (left) {
-            val start = kotlin.math.atan2(dyTop, dxTop) * deg
-            val end = kotlin.math.atan2(-dyTop, dxTop) * deg
-            p.arcTo(cradleRect, start, (end - 360f) - start, false)
-        } else {
-            val start = kotlin.math.atan2(dyTop, -dxTop) * deg
-            val end = kotlin.math.atan2(-dyTop, -dxTop) * deg
-            p.arcTo(cradleRect, start, end - start, false)
-        }
-        // فیلت پایینی: قرینهٔ فیلت بالا؛ مماس به کمان دور دکمه و لبهٔ افقی پایین
-        val fbx = mx(cx - reach)
-        val fby = h - fillet
-        val tangentBottomY = cy - dyTop
-        val bottomRect = androidx.compose.ui.geometry.Rect(fbx - fillet, fby - fillet, fbx + fillet, fby + fillet)
-        val bottomRel = kotlin.math.atan2(tangentBottomY - fby, (if (left) 1f else -1f) * t * reach) * deg
-        if (left) p.arcTo(bottomRect, bottomRel, 90f - bottomRel, false)
-        else p.arcTo(bottomRect, bottomRel, -270f - bottomRel, false)
-        // لبهٔ پایین و گوشه‌های گرد بیرونی
-        if (left) {
-            p.lineTo(outer, h)
-            p.arcTo(androidx.compose.ui.geometry.Rect(0f, h - 2f * outer, 2f * outer, h), 90f, 90f, false)
-            p.lineTo(0f, outer)
-            p.arcTo(androidx.compose.ui.geometry.Rect(0f, 0f, 2f * outer, 2f * outer), 180f, 90f, false)
-        } else {
-            p.lineTo(w - outer, h)
-            p.arcTo(androidx.compose.ui.geometry.Rect(w - 2f * outer, h - 2f * outer, w, h), 90f, -90f, false)
-            p.lineTo(w, outer)
-            p.arcTo(androidx.compose.ui.geometry.Rect(w - 2f * outer, 0f, w, 2f * outer), 0f, -90f, false)
-        }
-        p.close()
-        result.addPath(p)
-    }
-    return result
 }
 
 @Composable
 private fun NavItem(tab: MainTab, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val tokens = LocalGlassTokens.current
-    val motion = LocalMotion.current
-    val tint by animateColorAsState(
-        targetValue = if (selected) tokens.accent else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = motion.micro(),
-        label = "navTint"
-    )
-    val iconScale by animateFloatAsState(if (selected) motion.navScale else 1f, motion.springy(), label = "navIconScale")
-    val iconLift by animateFloatAsState(if (selected) -6f else 0f, motion.springy(), label = "navIconLift")
+    val dark = tokens.isDark
+    val accent = tokens.accent.copy(alpha = 1f)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(if (pressed) 0.90f else 1f, motion.micro(), label = "navPress")
+    val selectedBg = tintedSurface(accent, dark, 1.8f)
+    val normalBg = if (selected) selectedBg else Color.Transparent
+    val pressedBg = if (dark) blendColors(normalBg, Color.White, 0.07f) else blendColors(normalBg, accent, 0.10f)
+    val bg by animateColorAsState(if (pressed) pressedBg else normalBg, label = "navBg")
+    val tint = if (selected) readableTint(accent, dark) else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = modifier
-            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
-            .clip(RoundedCornerShape(18.dp))
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(bg)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(top = 2.dp),
+            .semantics { contentDescription = if (selected) tab.title + "، انتخاب‌شده" else tab.title },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            tab.icon,
-            contentDescription = if (selected) tab.title + "، انتخاب‌شده" else tab.title,
-            tint = tint,
-            modifier = Modifier
-                .size(24.dp)
-                .graphicsLayer {
-                    scaleX = iconScale
-                    scaleY = iconScale
-                    translationY = iconLift
-                }
-        )
-        Spacer(Modifier.height(5.dp))
+        Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(23.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = tab.title,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = tint,
-            modifier = Modifier.graphicsLayer { translationY = if (selected) -4f else 0f }
+            maxLines = 1
         )
     }
 }
 
-/** یک ردیف راهنما با شماره/آیکون؛ راهنمای کامل همه قابلیت‌های نسخه ۱.۲.۰ */
+/** یک ردیف راهنما با شماره یا آیکون روی سطح مات؛ رنگ نشان از لهجهٔ خوانا در هر دو تم می‌آید. */
 @Composable
 private fun GuideRow(number: String, title: String, body: String, icon: ImageVector? = null) {
     val tokens = LocalGlassTokens.current
+    val badgeBg = tintedSurface(tokens.accent, tokens.isDark, 1.8f)
+    val badgeFg = readableTint(tokens.accent, tokens.isDark)
     GlassCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
         cornerRadius = 24.dp,
-        contentPadding = PaddingValues(14.dp),
-        liveSheen = true
+        contentPadding = PaddingValues(14.dp)
     ) {
         Row(verticalAlignment = Alignment.Top) {
-            Box(Modifier.size(34.dp).clip(CircleShape).background(tokens.accent), contentAlignment = Alignment.Center) {
-                if (icon != null) Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
-                else Text(number, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            Box(Modifier.size(34.dp).clip(CircleShape).background(badgeBg), contentAlignment = Alignment.Center) {
+                if (icon != null) Icon(icon, contentDescription = null, tint = badgeFg, modifier = Modifier.size(19.dp))
+                else Text(number, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = badgeFg)
             }
             Spacer(Modifier.size(10.dp))
             Column(Modifier.weight(1f)) {
@@ -781,30 +757,31 @@ private fun GuideRow(number: String, title: String, body: String, icon: ImageVec
     }
 }
 
-/** راهنمای کامل استفاده از برنامه؛ با بخش‌های تازه در ۱.۲.۰ به‌روز شده است */
+/** راهنمای استفاده از برنامه؛ رفتار واقعی هوا، ذخیره‌سازی محلی و انتشار داده را ساده و بی‌اغراق توضیح می‌دهد. */
 @Composable
 private fun GuideScreen(onBack: () -> Unit) {
     val tokens = LocalGlassTokens.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 40.dp)) {
+    val noticeTitle = readableTint(tokens.accent, tokens.isDark)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(bottom = 40.dp)) {
         PageHeader(title = "راهنمای زمان‌دار", subtitle = "در چند دقیقه یاد بگیر چطور از برنامه استفاده کنی", onBack = onBack)
-        GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), cornerRadius = 26.dp, contentPadding = PaddingValues(16.dp), tint = tokens.accent, alpha = 0.22f) {
+        GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), cornerRadius = 26.dp, contentPadding = PaddingValues(16.dp), tint = tokens.accent) {
             Column(Modifier.fillMaxWidth()) {
-                Text("تازه‌های نسخه ۱.۲.۰", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tokens.accent)
+                Text("تازه‌های نسخه ۱.۳.۰", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = noticeTitle)
                 Spacer(Modifier.height(4.dp))
-                Text("مناسبت‌ها و تعطیلات رسمی ایران روی تقویم (۱۳۹۹ تا ۱۴۰۸)، پرش سریع به هر ماه و سال، و اعلان دائمی «امروز» با تاریخ، مناسبت‌های روز و خلاصه یادآورهای امروز. علاوه بر این‌ها: تقویم جلالی انتخاب تاریخ، پیوست عکس/فیلم/فایل، ضبط صدا و تبدیل گفتار به متن، حذف زمان‌دار، زنگ دقیق‌تر، تنظیمات تب‌بندی‌شده، پشتیبان واقعی در پوشه دلخواه و بررسی به‌روزرسانی.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("ظاهر برنامه مات و آرام شد: سطوح سرمه‌ای یا کاغذی با گوشه‌های گرد، حاشیه‌های باریک و نقش‌های هندسی کم‌رنگ، بدون شیشهٔ نیمه‌شفاف یا وصله‌های مستطیلی رنگی. کارت «هوای این روز» به تقویم اضافه شد تا فقط با درخواست خودت هوا را ببینی؛ نتیجهٔ موفق روی همین دستگاه ذخیره می‌شود و در پشتیبان هم می‌آید. پشتیبان‌های قدیمی همچنان قابل بازگردانی‌اند.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         val steps = listOf(
             Triple("۱", "ساخت زمان‌دار", "از دکمه + وسط نوار پایین یا نوار ساخت بالای خانه استفاده کن. فقط نام، آیکون، رنگ و تاریخ اجباری‌اند؛ متن کوتاه، متن بلند، مبلغ، چک‌لیست، جدول، پیوست، برچسب، لینک و یادآور را هر کدام خواستی با سوییچ روشن کن. با ضربه روی تاریخ، دیالوگ تقویم جلالی باز می‌شود و می‌توانی روز دلخواه را انتخاب کنی."),
             Triple("۲", "دفترهای تخصصی", "در تب «دفاتر» قالب‌های آماده هزینه، درآمد، منابع درآمد و سرویس خودرو را می‌بینی. با دکمه + می‌توانی دفتر سفارشی با فیلدهای دلخواهت (متن، عدد، مبلغ، درصد، تاریخ، بله/خیر، انتخاب، فرمول) بسازی و هر ثبت را به دفترش وصل کنی. برای حذف یا ویرایش یک دفتر از همان صفحه دفتر استفاده کن."),
-            Triple("۳", "تقویم و یادآور", "تب «تاریخ» ثبت‌های هر روز را روی تقویم نشان می‌دهد، مناسبت‌ها و تعطیلات رسمی هر روز را با نشان ✦ و رنگ قرمز مشخص می‌کند و با ضربه روی روز می‌توانی جزئیات مناسبت‌ها را ببینی یا زمان‌دار جدید برای همان روز بسازی. با ضربه روی نام ماه یا سال در بالای تقویم، به هر ماه و سالی از ۱۴۰۳ تا ۱۴۰۸ بپر. راهنمای رنگ‌ها زیر تقویم است: جمعه‌ها و تعطیلات رسمی قرمز، روزهای دارای مناسبت دارای ستاره. در تب «یادآور» زنگ‌های پیش‌رو را می‌بینی، انجام‌شده علامت می‌زنی یا به عقب می‌اندازی. یادآورهای تکرارشونده (روزانه، هفتگی، ماهانه، سالانه) بعد از هر زنگ خودکار برای دفعه بعد تنظیم می‌شوند. برای رسیدن زنگ سر وقت، در تنظیمات بخش یادآورها اجازه زنگ دقیق و اعلان‌ها را بده؛ در بازگشت به برنامه زنگ‌ها خودکار هم‌گام می‌شوند."),
+            Triple("۳", "تقویم، هوا و یادآور", "تب «تاریخ» ثبت‌های هر روز، مناسبت‌ها و تعطیلات رسمی را نشان می‌دهد؛ با ضربه روی روز، جزئیات مناسبت‌ها و کارت «هوای این روز» را می‌بینی. برای دریافت هوا روی «ثبت هوای امروز» یا «دریافت هوای این روز» بزن؛ یا شهر را دستی انتخاب کن. امروز از پیش‌بینی جاری و گذشته از آرشیو Open-Meteo خوانده می‌شود؛ هوا برای روزهای آینده دریافت نمی‌شود. فقط دریافت موفقِ همان روز روی دستگاه ذخیره و جای رکورد قبلی همان روز را می‌گیرد؛ برنامه در پس‌زمینه هوا جمع نمی‌کند و اگر دریافت ناموفق باشد رکورد قبلی می‌ماند. متن «ذخیره روی دستگاه» به‌معنای همگام‌سازی ابری نیست. در تب «یادآور» زنگ‌های پیش‌رو را می‌بینی، انجام‌شده علامت می‌زنی یا کمی به عقب می‌اندازی. یادآورهای تکرارشونده بعد از هر زنگ برای دفعه بعد تنظیم می‌شوند. برای رسیدن زنگ سر وقت، در تنظیمات بخش یادآورها اجازه زنگ دقیق و اعلان‌ها را بده؛ در بازگشت به برنامه زنگ‌ها هم‌گام می‌شوند."),
             Triple("۴", "ویرایش و حذف", "روی هر کارت در خانه ضربه بزن تا شیت ویرایش باز شود؛ از آیکون‌های روی کارت می‌توانی آن را سنجاق، انجام‌شده یا حذف کنی. در شیت ویرایش هم دکمه حذف وجود دارد. حذف پس از تأیید انجام می‌شود، زنگ یادآور آن لغو می‌شود و پیوست‌های محلی‌اش هم پاک می‌شوند."),
             Triple("۵", "پیوست، عکس و ویس", "در شیت زمان‌دار بخش «پیوست‌ها» را روشن کن و عکس، فیلم یا فایل دلخواه را از گوشی انتخاب کن. فایل‌ها داخل پوشه اختصاصی برنامه کپی می‌شوند تا همیشه در دسترس باشند. برای یادداشت صوتی دکمه ضبط را بزن، صحبت کن و دوباره بزن تا ضبط تمام شود؛ می‌توانی صدای ضبط‌شده را پخش کنی یا با «تبدیل به متن» گفتارت را داخل متن بلند بیاوری."),
-            Triple("۶", "تنظیمات، ظاهر و به‌روزرسانی", "از چرخ‌دنده بالای خانه به تنظیمات برو؛ حالا تب‌بندی‌شده است: ظاهر (تم، رنگ اصلی، پس‌زمینه، شفافیت، گردی گوشه‌ها، بزرگی فونت، فونت فارسی، زبان، کیفیت شیشه، انیمیشن و کاهش حرکت)، تقویم (شمسی/میلادی، اعداد فارسی، ساعت ۲۴ ساعته)، یادآورها (مجوز اعلان و زنگ دقیق)، امنیت، پشتیبان و به‌روزرسانی. در تب «به‌روزرسانی» می‌توانی نسخه جدید را از GitHub بررسی و دانلود کنی."),
+            Triple("۶", "تنظیمات، ظاهر و به‌روزرسانی", "از چرخ‌دنده بالای خانه به تنظیمات برو. بخش «ظاهر و تم» تم روشن/تیره، رنگ اصلی، سبک پس‌زمینه، گردی گوشه‌ها و سرعت انیمیشن و کاهش حرکت را تنظیم می‌کند. در «فونت و زبان» فونت فارسی، بزرگی متن، اعداد فارسی و زبان رابط را داری. «تقویم و نمایش» شمسی/میلادی، ساعت ۲۴ ساعته و شهر اوقات شرعی را تنظیم می‌کند و «یادآورها و اعلان‌ها» مجوزها و رفتار زنگ‌ها را نشان می‌دهد. در «به‌روزرسانی» می‌توانی نسخه جدید را از GitHub بررسی و دانلود کنی."),
             Triple("۷", "گاوصندوق", "در تنظیمات گاوصندوق را باز کن. برای دیدن رمزها با اثر انگشت، چهره یا رمز قفل گوشی هویتت را تأیید کن. رمزها با کلید سخت‌افزاری/نرم‌افزاری Keystore و AES-256-GCM رمزنگاری می‌شوند و جدا از زمان‌دارها ذخیره می‌شوند. می‌توانی برای هر آیتم عکس یا فیلم هم پیوست کنی."),
-            Triple("۸", "پشتیبان و خروجی", "از تنظیمات بخش پشتیبان، یک فایل .zdb رمزنگاری‌شده با رمز دلخواهت بساز و با پنجره انتخاب فایل اندروید در جای دلخواه (دانلود، درایو، حافظه جانبی) ذخیره کن. می‌توانی پوشه‌ای برای پشتیبان خودکار انتخاب کنی تا نسخه‌های بعدی همان‌جا بروند. از بخش خروجی هم فایل‌های واقعی اکسل (.xlsx چندشیتی)، ورد (.docx) و CSV ساخته می‌شوند. برای بازگردانی، فایل پشتیبان را از برنامه انتخاب کن."),
-            Triple("۹", "اعلان دائمی امروز", "برنامه یک اعلان دائمی و بی‌صدا در نوار اعلان‌ها نشان می‌دهد که تاریخ شمسی و میلادی امروز، مناسبت‌ها و تعطیلات رسمی امروز و خلاصه یادآورهای امروز را دارد. این اعلان با ضربه باز می‌شود و هر نیمه‌شب و با هر تغییر در زمان‌دارها خودکار به‌روز می‌شود. اگر آن را نمی‌خواهی، از تنظیمات اندروید کانال «اعلان دائمی امروز» را خاموش کن."),
-            Triple("۱۰", "پرسش‌های رایج", "اگر اعلان‌ها نمی‌آیند، در تنظیمات اندروید اجازه اعلان برنامه و در بخش یادآورهای زمان‌دار زنگ دقیق را فعال کن. اگر متن کوچک است، بزرگی فونت را در بخش ظاهر بیشتر کن. برای عوض کردن تقویم نمایش هم از همان بخش ظاهر گزینه شمسی یا میلادی را انتخاب کن. هیچ داده‌ای از گوشی بیرون نمی‌رود مگر فایل پشتیبان یا خروجی را خودت ارسال کنی.")
+            Triple("۸", "پشتیبان و خروجی", "از تنظیمات بخش پشتیبان، با تعیین رمز، فایل پشتیبان .zdb را در محل دلخواهت ذخیره کن. می‌توانی یک پوشه هم انتخاب کنی؛ این انتخاب فقط مقصد را ذخیره می‌کند و تا وقتی خودت دکمهٔ ذخیره را نزنی فایلی ساخته نمی‌شود. نسخهٔ ۱.۳.۰ پشتیبان‌گیری زمان‌بندی‌شده یا خودکار در پس‌زمینه ندارد و با حساب ابری همگام نمی‌شود. برای نسخهٔ تازه باید دوباره پشتیبان بگیری. خروجی اکسل (.xlsx)، ورد (.docx) و CSV هم به‌صورت دستی ساخته می‌شوند. برای بازگردانی، فایل پشتیبان را از برنامه انتخاب کن."),
+            Triple("۹", "اعلان دائمی امروز", "برنامه یک اعلان دائمی و بی‌صدا در نوار اعلان‌ها نشان می‌دهد که تاریخ شمسی و میلادی امروز، مناسبت‌ها و تعطیلات رسمی امروز و خلاصه یادآورهای امروز را دارد. این اعلان با ضربه باز می‌شود و هر نیمه‌شب و با هر تغییر در زمان‌دارها به‌روز می‌شود. نمایش آن در تنظیمات بخش یادآورها قابل خاموش‌کردن است؛ کانال «اعلان دائمی امروز» را در تنظیمات اندروید هم می‌توانی مدیریت کنی."),
+            Triple("۱۰", "حریم خصوصی و پرسش‌های رایج", "یادآورها، یادداشت‌ها، گاوصندوق و هوای ذخیره‌شده روی همین دستگاه می‌مانند و در حساب ابری همگام نمی‌شوند. برنامه برای بررسی به‌روزرسانی و دریافت هوا با درخواست خودت به اینترنت وصل می‌شود و در پشتیبان‌گیری یا خروجی، مقصد را خودت انتخاب می‌کنی. هنگام دریافت هوا با موقعیت، مختصات تقریبی (گرد‌شده تا دو رقم اعشار) و نام شهر به Open-Meteo فرستاده می‌شود؛ انتخاب شهر دستی هم همین درخواست را برای شهر انتخابی می‌فرستد. اگر دریافت هوا ناموفق بود، اینترنت، مجوز موقعیت یا انتخاب شهر را بررسی کن. برای اعلان‌ها اجازه اعلان و زنگ دقیق را فعال کن؛ اگر متن کوچک است بزرگی فونت را در تنظیمات بیشتر کن.")
         )
         steps.forEach { (n, title, body) -> GuideRow(n, title, body) }
     }
@@ -815,13 +792,13 @@ private fun GuideScreen(onBack: () -> Unit) {
 private fun AboutScreen(onBack: () -> Unit) {
     val tokens = LocalGlassTokens.current
     val aboutContext = LocalContext.current
-    val version = runCatching { BuildConfig.VERSION_NAME }.getOrDefault("1.2.0")
+    val version = runCatching { BuildConfig.VERSION_NAME }.getOrDefault("1.3.0")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 40.dp)) {
         PageHeader(title = "درباره زمان‌دار", subtitle = "نسخه " + toPersianDigits(version), onBack = onBack)
-        GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), cornerRadius = 26.dp, contentPadding = PaddingValues(18.dp), tint = tokens.accent, alpha = 0.30f, liveSheen = true) {
+        GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), cornerRadius = 26.dp, contentPadding = PaddingValues(18.dp), tint = tokens.accent) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(62.dp).clip(CircleShape).background(tokens.accent), contentAlignment = Alignment.Center) {
-                    Icon(ZamanIcons.Clock, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
+                Box(Modifier.size(62.dp).clip(CircleShape).background(tintedSurface(tokens.accent, tokens.isDark, 1.8f)), contentAlignment = Alignment.Center) {
+                    Icon(ZamanIcons.Clock, contentDescription = null, tint = readableTint(tokens.accent, tokens.isDark), modifier = Modifier.size(32.dp))
                 }
                 Spacer(Modifier.height(8.dp))
                 Text("زمان‌دار", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -831,8 +808,8 @@ private fun AboutScreen(onBack: () -> Unit) {
         }
         val rows = listOf(
             "موتور مشترک زمان‌دارها" to "همه چیز از هزینه و درآمد تا یادداشت، سفر و عادت روزانه روی یک موتور قالب مشترک ساخته می‌شود؛ یک بار قالب بساز و ده‌ها ثبت داشته باش.",
-            "حریم خصوصی" to "داده‌های زمان‌دارها در پایگاه داده محلی رمزنگاری‌شده گوشی ذخیره می‌شود. برنامه برای کار کردن به اینترنت نیازی ندارد؛ تنها برای بررسی به‌روزرسانی در GitHub یا ذخیره پشتیبان با انتخاب خودت از اینترنت استفاده می‌کند.",
-            "ظاهر Liquid Glass" to "سه سطح کیفیت شیشه (کامل با AGSL زنده در اندروید ۱۳+، متعادل و سبک) تا روی همه گوشی‌ها روان بماند؛ با احترام به «کاهش حرکت» و «کاهش شفافیت».",
+            "حریم خصوصی" to "زمان‌دارها، یادآورها، گاوصندوق و هوای ذخیره‌شده در پایگاه دادهٔ محلی رمزنگاری‌شدهٔ همین گوشی می‌مانند و همگام‌سازی ابری ندارند. برنامه برای دریافت هوا با درخواست خودت و بررسی به‌روزرسانی در GitHub از اینترنت استفاده می‌کند؛ نام شهر و مختصات تقریبی (دو رقم اعشار) به Open-Meteo فرستاده می‌شود. ذخیرهٔ پشتیبان و خروجی فقط با اقدام تو و در مقصد انتخابی انجام می‌شود.",
+            "ظاهر مات و آرام" to "سطوح تیره/روشن مات و بدون شیشهٔ نیمه‌شفاف یا گرادیان متحرک‌اند؛ نقش‌های هندسی پس‌زمینه ثابت و کم‌رنگ‌اند. در تنظیمات ظاهر می‌توانی تم روشن یا تیره، رنگ اصلی، پس‌زمینه، گردی گوشه‌ها، اندازهٔ فونت، سرعت انیمیشن و کاهش حرکت را تنظیم کنی.",
             "تقویم" to "پشتیبانی کامل از تقویم شمسی و نمایش اعداد فارسی یا لاتین به انتخاب تو.",
             "خروجی‌ها" to "فایل‌های واقعی Excel و Word و CSV بدون وابستگی به سرویس‌های بیرونی. پشتیبان کامل با رمزنگاری AES-256-GCM و ذخیره امن در محل انتخابی تو.",
             "پیوست‌ها و صدا" to "عکس، فیلم و فایل پیوست‌شده در پوشه اختصاصی برنامه نگهداری می‌شود؛ یادداشت صوتی گرفته و گفتار فارسی به متن اضافه می‌شود."
@@ -840,7 +817,7 @@ private fun AboutScreen(onBack: () -> Unit) {
         rows.forEach { (title, body) ->
             GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), cornerRadius = 22.dp, contentPadding = PaddingValues(14.dp)) {
                 Column(Modifier.fillMaxWidth()) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = tokens.accent)
+                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = readableTint(tokens.accent, tokens.isDark))
                     Spacer(Modifier.height(3.dp))
                     Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -860,13 +837,12 @@ private fun CreatorCard(context: android.content.Context, accent: Color) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         cornerRadius = 26.dp,
         tint = accent,
-        alpha = 0.26f,
         contentPadding = PaddingValues(16.dp)
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("ساخته شده توسط", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(2.dp))
-            Text("کامران محمدی", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = accent)
+            Text("کامران محمدی", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = readableTint(accent, LocalGlassTokens.current.isDark))
             Spacer(Modifier.height(4.dp))
             Text("@kamimohamdi", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(12.dp))

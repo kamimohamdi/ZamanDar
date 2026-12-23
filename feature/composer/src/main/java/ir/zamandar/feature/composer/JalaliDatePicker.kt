@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.domain.calendar.PersianCalendar
 import ir.zamandar.core.domain.format.Formatters
 
@@ -57,6 +59,7 @@ fun JalaliDatePickerDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalGlassTokens.current
+    val readableAccent = readableTint(tokens.accent, tokens.isDark)
     val today = PersianCalendar.todayEpochDay()
     val (selectedYear, selectedMonth) = PersianCalendar.epochDayToJalali(selectedEpochDay)
     var year by remember(selectedEpochDay) { mutableStateOf(selectedYear) }
@@ -95,7 +98,7 @@ fun JalaliDatePickerDialog(
                         Text(
                             "امروز",
                             style = MaterialTheme.typography.labelMedium,
-                            color = tokens.accent,
+                            color = readableAccent,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -153,7 +156,8 @@ fun JalaliDatePickerDialog(
                         selectedEpochDay = selectedEpochDay,
                         today = today,
                         persianDigits = persianDigits,
-                        accent = tokens.accent
+                        accent = tokens.accent,
+                        dark = tokens.isDark
                     ) { picked ->
                         onPick(picked)
                         onDismiss()
@@ -181,6 +185,7 @@ private fun DayGrid(
     today: Long,
     persianDigits: Boolean,
     accent: Color,
+    dark: Boolean,
     onPick: (Long) -> Unit
 ) {
     val offset = PersianCalendar.firstWeekdayOffsetOfJalaliMonth(year, month)
@@ -206,12 +211,12 @@ private fun DayGrid(
                                     .background(
                                         when {
                                             isSelected -> accent
-                                            isToday -> accent.copy(alpha = 0.12f)
+                                            isToday -> tintedSurface(accent, dark, 1.8f)
                                             else -> Color.Transparent
                                         }
                                     )
                                     .then(
-                                        if (isToday && !isSelected) Modifier.border(1.dp, accent.copy(alpha = 0.6f), CircleShape)
+                                        if (isToday && !isSelected) Modifier.border(1.dp, accent, CircleShape)
                                         else Modifier
                                     )
                                     .clickable { onPick(epoch) },
@@ -239,11 +244,11 @@ private fun NavArrow(label: String, description: String, onClick: () -> Unit) {
         Modifier
             .size(34.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(tokens.accent.copy(alpha = 0.12f))
+            .background(tintedSurface(tokens.accent, tokens.isDark, 1.6f))
             .semantics { contentDescription = description }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = tokens.accent, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text(label, color = readableTint(tokens.accent, tokens.isDark), fontWeight = FontWeight.Bold, fontSize = 18.sp)
     }
 }

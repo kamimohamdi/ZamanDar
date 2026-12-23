@@ -58,10 +58,13 @@ import ir.zamandar.core.designsystem.component.PageHeader
 import ir.zamandar.core.designsystem.component.TagChip
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.blendColors
 import ir.zamandar.core.domain.calendar.PersianCalendar
 import ir.zamandar.core.domain.crypto.BackupCrypto
 import ir.zamandar.core.domain.excel.DocxWriter
 import ir.zamandar.core.domain.excel.XlsxWriter
+import ir.zamandar.core.domain.model.WeatherRecord
+import kotlinx.coroutines.runBlocking
 import ir.zamandar.core.domain.format.Formatters
 import ir.zamandar.core.domain.model.BackupPayload
 import ir.zamandar.core.domain.model.Entry
@@ -235,7 +238,8 @@ fun BackupScreen(
 
     fun buildBackup(): File {
         val vault = kotlinx.coroutines.runBlocking { vm.vaultSnapshot() }
-        val payload = ir.zamandar.app.backup.ZamanBackup.buildPayload(context, entries, templates, settings, vault)
+        val weather = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withContext(Dispatchers.IO) { vm.weatherSnapshot() } }
+        val payload = ir.zamandar.app.backup.ZamanBackup.buildPayload(context, entries, templates, settings, vault, weather)
         val plain = prettyJson.encodeToString(BackupPayload.serializer(), payload)
         val cipher = BackupCrypto.encrypt(plain, password.toCharArray())
         val file = File(exportDir(context), "ZamanDar-backup-${stamp()}.zdb")
@@ -334,7 +338,8 @@ fun BackupScreen(
             runCatching {
                 withContext(Dispatchers.IO) {
                     val vault = vm.vaultSnapshot()
-                    val payload = ir.zamandar.app.backup.ZamanBackup.buildPayload(context, entries, templates, settings, vault)
+                    val weather = vm.weatherSnapshot()
+                    val payload = ir.zamandar.app.backup.ZamanBackup.buildPayload(context, entries, templates, settings, vault, weather)
                     val plain = prettyJson.encodeToString(BackupPayload.serializer(), payload)
                     val cipher = BackupCrypto.encrypt(plain, password.toCharArray())
                     val name = "ZamanDar-backup-${stamp()}.zdb"
@@ -373,7 +378,7 @@ fun BackupScreen(
 
         if (message != null) {
             item("msg") {
-                GlassCard(cornerRadius = 20.dp, tint = if (messageIsError) Color(0xFFD9534F) else tokens.accent, alpha = 0.34f, borderColor = if (messageIsError) Color(0xFFD9534F).copy(alpha = 0.4f) else tokens.accent.copy(alpha = 0.4f)) {
+                GlassCard(cornerRadius = 20.dp, tint = if (messageIsError) Color(0xFFD9534F) else tokens.accent, borderColor = if (messageIsError) Color(0xFFD9534F) else tokens.accent) {
                     Text(message!!, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -467,7 +472,7 @@ fun BackupScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "با انتخاب پوشه، دکمه اصلی پشتیبان را مستقیم همان‌جا ذخیره می‌کند؛ نیازی به پنجره انتخاب فایل نیست. پوشه‌ای داخل Google Drive گوشی هم می‌توانی انتخاب کنی.",
+                            "انتخاب پوشه فقط مقصد را ذخیره می‌کند و تا وقتی خودت دکمه «ذخیره پشتیبان در پوشه انتخاب‌شده» را نزنی فایلی ساخته نمی‌شود. برای هر پشتیبان تازه باید رمز را وارد و ذخیره را دوباره بزنی. پوشه‌ای در فضای ابری گوشی هم می‌توانی انتخاب کنی؛ نوشتن فایل در همان محل انتخاب‌شده انجام می‌شود.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -537,7 +542,7 @@ fun BackupScreen(
                 GlassCard(cornerRadius = 22.dp, contentPadding = PaddingValues(14.dp)) {
                     Column(Modifier.fillMaxWidth()) {
                         Text("بازیابی از فایل پشتیبان", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        Text("فایل .zdb را انتخاب کن، رمز پشتیبان را بنویس و بازیابی را بزن. زمان‌دارها، دفترها، عکس‌ها/پیوست‌ها و گاوصندوق فعلی با محتوای پشتیبان جایگزین می‌شوند.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("فایل .zdb را انتخاب کن، رمز پشتیبان را بنویس و بازیابی را بزن. زمان‌دارها، دفترها، عکس‌ها/پیوست‌ها، هوای ثبت‌شده و گاوصندوق فعلی با محتوای پشتیبان جایگزین می‌شوند.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(8.dp))
                         pendingRestore?.let { (name, _) ->
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
@@ -575,6 +580,11 @@ fun BackupScreen(
                                                 val vaultOk = vm.replaceVault(restored.vaultItems)
                                                 if (!vaultOk) error("ذخیرهٔ گاوصندوق ناموفق بود")
                                             }
+                                            // هوا از نسخهٔ قالب ۳ در پشتیبان هست؛ پشتیبان‌های قدیمی‌تر هوا را پاک نمی‌کنند.
+                                            if (payload.formatVersion >= 3) {
+                                                val weatherOk = vm.replaceWeather(payload.weatherDays)
+                                                if (!weatherOk) error("ذخیرهٔ هوای روزها ناموفق بود")
+                                            }
                                             if (payload.settings.firstRunCompleted) vm.updateSettings { payload.settings }
                                             restored
                                         }
@@ -584,7 +594,13 @@ fun BackupScreen(
                                         pendingRestore = null
                                         val attached = restored.attachmentCount
                                         val vmCount = restored.vaultMediaCount
-                                        report("بازیابی کامل شد: ${Formatters.digits(payload.entries.size.toString(), persian)} زمان‌دار، ${Formatters.digits(payload.templates.size.toString(), persian)} دفتر، ${Formatters.digits(payload.vaultItems.size.toString(), persian)} مورد گاوصندوق و ${Formatters.digits(attached.toString(), persian)} عکس/پیوست برگشتند." + if (vmCount > 0) " ${Formatters.digits(vmCount.toString(), persian)} رسانهٔ گاوصندوق هم بازیابی شد." else "")
+                                        val weatherCount = if (payload.formatVersion >= 3) payload.weatherDays.size else 0
+                                        val restoredMessage = buildString {
+                                            append("بازیابی کامل شد: ${Formatters.digits(payload.entries.size.toString(), persian)} زمان‌دار، ${Formatters.digits(payload.templates.size.toString(), persian)} دفتر، ${Formatters.digits(payload.vaultItems.size.toString(), persian)} مورد گاوصندوق و ${Formatters.digits(attached.toString(), persian)} عکس/پیوست برگشتند.")
+                                            if (vmCount > 0) append(" ${Formatters.digits(vmCount.toString(), persian)} رسانهٔ گاوصندوق هم بازیابی شد.")
+                                            if (weatherCount > 0) append(" هوای ${Formatters.digits(weatherCount.toString(), persian)} روز هم برگشت.")
+                                        }
+                                        report(restoredMessage)
                                     }.onFailure {
                                         report("بازیابی ناموفق بود: ${it.message ?: "خطای ناشناخته"}", true)
                                     }
@@ -598,7 +614,7 @@ fun BackupScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "پشتیبان خودکار: ${if (settings.autoBackup) "روشن" else "خاموش"} (سوئیچ آن در تنظیمات است). با انتخاب پوشه در کارت بالا، دکمه «ذخیره پشتیبان در پوشه انتخاب‌شده» فایل رمزنگاری‌شده را مستقیم در همان پوشه می‌نویسد. همگام‌سازی خودکار ابری (Google Drive) در این نسخه ساخته نشده؛ اگر پوشه‌ای داخل Drive گوشی انتخاب کنی، فایل همان‌جا ساخته می‌شود و با برنامه Drive همگام می‌شود.",
+                            "پشتیبان‌گیری خودکار، زمان‌بندی‌شده یا در پس‌زمینه در نسخه ۱.۳.۰ وجود ندارد و تنظیم قدیمی «پشتیبان خودکار» اثری نمی‌گذارد. انتخاب پوشه فقط مقصد را نگه می‌دارد؛ با زدن دکمه «ذخیره پشتیبان در پوشه انتخاب‌شده» و پس از وارد کردن رمز، فایل رمزنگاری‌شده همان لحظه در آن پوشه نوشته می‌شود. زمان‌دار همگام‌سازی ابری جداگانه‌ای ندارد؛ اگر خودت پوشه‌ای در فضای ابری انتخاب کنی، فایل در همان محل انتخاب‌شده نوشته می‌شود.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -719,7 +735,7 @@ private fun ExportAction(
 private fun SecretField(value: String, onValueChange: (String) -> Unit, placeholder: String) {
     val tokens = LocalGlassTokens.current
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (tokens.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 12.dp)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (tokens.isDark) blendColors(Color(0xFF171925), Color.White, 0.07f) else blendColors(Color(0xFFFFFEFC), Color(0xFF151225), 0.06f)).padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         BasicTextField(

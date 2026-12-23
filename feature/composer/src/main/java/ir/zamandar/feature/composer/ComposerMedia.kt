@@ -66,9 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -90,6 +88,9 @@ import ir.zamandar.core.designsystem.component.GlassPill
 import ir.zamandar.core.designsystem.component.IconBubble
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.blendColors
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.domain.format.Formatters
 import ir.zamandar.core.domain.model.Attachment
 import kotlinx.coroutines.Dispatchers
@@ -401,7 +402,7 @@ fun AttachmentPreviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.94f))
+                .background(Color(0xFF080A10))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
             contentAlignment = Alignment.Center
         ) {
@@ -428,7 +429,7 @@ fun AttachmentPreviewDialog(
                             add(kindLabel(attachment.kind))
                             if (sizeText.isNotBlank()) add(Formatters.digits(sizeText, persianDigits))
                         }.joinToString(" · ")
-                        Text(sub, color = Color.White.copy(alpha = 0.68f), style = MaterialTheme.typography.labelSmall)
+                        Text(sub, color = blendColors(Color(0xFF080A10), Color.White, 0.72f), style = MaterialTheme.typography.labelSmall)
                     }
                     Spacer(Modifier.width(10.dp))
                     GlassIconButton(onClick = onDismiss, tint = Color.White) {
@@ -473,15 +474,15 @@ fun AttachmentPreviewDialog(
                                     )
                                 }
                             }
-                            PhotoLoad.Loading -> CircularProgressIndicator(color = tokens.accent)
+                            PhotoLoad.Loading -> CircularProgressIndicator(color = readableTint(tokens.accent, tokens.isDark))
                             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconBubble(icon = ZamanIcons.Sparkle, tint = tokens.accent, size = 84.dp, iconSize = 38.dp)
+                                IconBubble(icon = ZamanIcons.Sparkle, tint = readableTint(tokens.accent, tokens.isDark), size = 84.dp, iconSize = 38.dp)
                                 Spacer(Modifier.height(14.dp))
                                 Text("این عکس باز نمی‌شود", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     if (File(attachment.storedPath).exists()) "شاید فایل آسیب دیده یا قالب آن پشتیبانی نمی‌شود." else "فایل این عکس روی حافظه پیدا نشد؛ شاید حذف شده باشد.",
-                                    color = Color.White.copy(alpha = 0.7f),
+                                    color = blendColors(Color(0xFF080A10), Color.White, 0.74f),
                                     style = MaterialTheme.typography.bodySmall,
                                     textAlign = TextAlign.Center
                                 )
@@ -495,7 +496,7 @@ fun AttachmentPreviewDialog(
                                     isVideo -> ZamanIcons.Cloud
                                     else -> ZamanIcons.Paperclip
                                 },
-                                tint = tokens.accent,
+                                tint = readableTint(tokens.accent, tokens.isDark),
                                 size = 92.dp,
                                 iconSize = 42.dp
                             )
@@ -506,7 +507,7 @@ fun AttachmentPreviewDialog(
                                     isVideo -> "ویدیو"
                                     else -> "فایل پیوست"
                                 },
-                                color = Color.White.copy(alpha = 0.7f),
+                                color = blendColors(Color(0xFF080A10), Color.White, 0.74f),
                                 style = MaterialTheme.typography.labelLarge
                             )
                             Spacer(Modifier.height(6.dp))
@@ -521,7 +522,7 @@ fun AttachmentPreviewDialog(
                             )
                             if (playing) {
                                 Spacer(Modifier.height(12.dp))
-                                Text("در حال پخش…", color = tokens.accent, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                Text("در حال پخش…", color = readableTint(tokens.accent, tokens.isDark), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -531,7 +532,7 @@ fun AttachmentPreviewDialog(
                     Spacer(Modifier.height(10.dp))
                     Text(
                         if (scale > 1.05f) "بزرگ‌نمایی فعال است؛ با کشیدن جابه‌جا کن و برای برگشت دو بار بزن." else "برای بزرگ‌نمایی، دو انگشت را باز کن یا دو بار بزن.",
-                        color = Color.White.copy(alpha = 0.64f),
+                        color = blendColors(Color(0xFF080A10), Color.White, 0.70f),
                         style = MaterialTheme.typography.labelSmall,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
@@ -589,7 +590,7 @@ fun AttachmentPreviewDialog(
 private fun PreviewActionButton(text: String, icon: ImageVector?, primary: Boolean, onClick: () -> Unit) {
     val tokens = LocalGlassTokens.current
     val shape = RoundedCornerShape(20.dp)
-    val bg = if (primary) Brush.horizontalGradient(listOf(tokens.accent, Color(0xFF5B8DEF))) else SolidColor(Color.White.copy(alpha = 0.14f))
+    val bg = if (primary) blendColors(tokens.accent, Color(0xFF5B8DEF), 0.22f) else blendColors(Color(0xFF202331), Color.White, 0.14f)
     Row(
         modifier = Modifier.clip(shape).background(bg).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -939,14 +940,14 @@ fun AttachmentsEditor(
         }
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MediaPill("افزودن عکس", ZamanIcons.Sparkle, tokens.accent) { pickImage.launch(arrayOf("image/*")) }
-            MediaPill("افزودن ویدیو", Icons.Filled.PlayArrow, tokens.accent) { pickVideo.launch(arrayOf("video/*")) }
-            MediaPill("افزودن فایل", ZamanIcons.Paperclip, tokens.accent) { pickFile.launch(arrayOf("*/*")) }
+            MediaPill("افزودن عکس", ZamanIcons.Sparkle, readableTint(tokens.accent, tokens.isDark)) { pickImage.launch(arrayOf("image/*")) }
+            MediaPill("افزودن ویدیو", Icons.Filled.PlayArrow, readableTint(tokens.accent, tokens.isDark)) { pickVideo.launch(arrayOf("video/*")) }
+            MediaPill("افزودن فایل", ZamanIcons.Paperclip, readableTint(tokens.accent, tokens.isDark)) { pickFile.launch(arrayOf("*/*")) }
 
             if (recording) {
                 MediaPill("توقف ضبط", Icons.Filled.Close, MaterialTheme.colorScheme.error) { stopRecording() }
             } else {
-                MediaPill("ضبط ویس", ZamanIcons.Clock, tokens.accent) {
+                MediaPill("ضبط ویس", ZamanIcons.Clock, readableTint(tokens.accent, tokens.isDark)) {
                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         startRecording()
                     } else {
@@ -958,7 +959,7 @@ fun AttachmentsEditor(
             if (listening) {
                 MediaPill("پایان دیکته", Icons.Filled.Close, MaterialTheme.colorScheme.error) { stopDictation() }
             } else {
-                MediaPill("تبدیل گفتار به متن", ZamanIcons.Translate, tokens.accent) {
+                MediaPill("تبدیل گفتار به متن", ZamanIcons.Translate, readableTint(tokens.accent, tokens.isDark)) {
                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         startDictation()
                     } else {
@@ -986,7 +987,7 @@ fun AttachmentsEditor(
             Text(
                 "در حال گوش دادن… دوباره ضربه بزن تا تمام شود.",
                 style = MaterialTheme.typography.labelMedium,
-                color = tokens.accent,
+                color = readableTint(tokens.accent, tokens.isDark),
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -1051,12 +1052,12 @@ private fun AttachmentRow(
                         modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
                     )
                 } else {
-                    IconBubble(icon = ZamanIcons.Sparkle, tint = tokens.accent, size = 38.dp, iconSize = 18.dp)
+                    IconBubble(icon = ZamanIcons.Sparkle, tint = readableTint(tokens.accent, tokens.isDark), size = 38.dp, iconSize = 18.dp)
                 }
             } else {
                 IconBubble(
                     icon = if (isAudio || attachment.kind == "video") Icons.Filled.PlayArrow else ZamanIcons.Paperclip,
-                    tint = tokens.accent,
+                    tint = readableTint(tokens.accent, tokens.isDark),
                     size = 38.dp,
                     iconSize = 18.dp
                 )
@@ -1079,13 +1080,13 @@ private fun AttachmentRow(
             if (isAudio) {
                 Spacer(Modifier.width(4.dp))
                 Box(
-                    Modifier.size(32.dp).clip(CircleShape).background(tokens.accent.copy(alpha = 0.14f)).clickable(onClick = onTogglePlay),
+                    Modifier.size(32.dp).clip(CircleShape).background(tintedSurface(tokens.accent, tokens.isDark, 1.8f)).clickable(onClick = onTogglePlay),
                     contentAlignment = Alignment.Center
                 ) {
                     if (playing) {
-                        Icon(Icons.Filled.Close, contentDescription = "توقف پخش", tint = tokens.accent, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Close, contentDescription = "توقف پخش", tint = readableTint(tokens.accent, tokens.isDark), modifier = Modifier.size(16.dp))
                     } else {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "پخش ویس", tint = tokens.accent, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "پخش ویس", tint = readableTint(tokens.accent, tokens.isDark), modifier = Modifier.size(18.dp))
                     }
                 }
             }

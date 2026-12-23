@@ -91,6 +91,8 @@ import ir.zamandar.core.designsystem.component.PageHeader
 import ir.zamandar.core.designsystem.component.TagChip
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.domain.model.Attachment
 import ir.zamandar.core.domain.model.VaultItem
 import ir.zamandar.feature.composer.AttachmentPreviewDialog
@@ -335,7 +337,7 @@ private fun VaultRow(item: VaultItem, onOpen: () -> Unit, onDelete: () -> Unit, 
                     RowAction(
                         icon = Icons.Filled.Star,
                         description = if (item.favorite) "برداشتن از علاقه‌مندی‌ها" else "افزودن به علاقه‌مندی‌ها",
-                        tint = if (item.favorite) tokens.accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        tint = if (item.favorite) tokens.accent else MaterialTheme.colorScheme.outline,
                         onClick = onFavorite
                     )
                     RowAction(Icons.Filled.Edit, "ویرایش مورد", tokens.accent, onOpen)
@@ -368,11 +370,12 @@ private fun VaultRow(item: VaultItem, onOpen: () -> Unit, onDelete: () -> Unit, 
 @Composable
 private fun RowAction(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, tint: Color, onClick: () -> Unit) {
     val tokens = LocalGlassTokens.current
+    val readable = readableTint(tint, tokens.isDark)
     Box(
-        Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(tint.copy(alpha = 0.12f)).clickable(onClick = onClick),
+        Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(tintedSurface(readable, tokens.isDark, 1.4f)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = description, tint = readable, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -470,8 +473,8 @@ private fun VaultEditorSheet(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) cTint.copy(alpha = 0.22f) else if (tokens.isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.5f))
-                            .border(1.dp, if (selected) cTint.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                            .background(if (selected) tintedSurface(cTint, tokens.isDark, 1.8f) else MaterialTheme.colorScheme.surfaceVariant)
+                            .border(1.dp, if (selected) cTint else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
                             .clickable { category = c }
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -497,9 +500,9 @@ private fun VaultEditorSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Box(
-                    Modifier.height(46.dp).clip(RoundedCornerShape(15.dp)).background(tokens.accent.copy(alpha = 0.14f)).clickable { showPassword = !showPassword }.padding(horizontal = 14.dp),
+                    Modifier.height(46.dp).clip(RoundedCornerShape(15.dp)).background(tintedSurface(tokens.accent, tokens.isDark, 1.8f)).clickable { showPassword = !showPassword }.padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
-                ) { Text(if (showPassword) "پنهان" else "نمایش", style = MaterialTheme.typography.labelMedium, color = tokens.accent) }
+                ) { Text(if (showPassword) "پنهان" else "نمایش", style = MaterialTheme.typography.labelMedium, color = readableTint(tokens.accent, tokens.isDark)) }
             }
             Spacer(Modifier.height(12.dp))
             VaultLabel("نشانی وب‌سایت (اختیاری)")
@@ -561,19 +564,20 @@ private fun VaultEditorSheet(
 @Composable
 private fun MediaAddButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val tokens = LocalGlassTokens.current
+    val accent = readableTint(tokens.accent, tokens.isDark)
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(15.dp))
-            .background(tokens.accent.copy(alpha = if (enabled) 0.13f else 0.05f))
-            .border(1.dp, tokens.accent.copy(alpha = if (enabled) 0.35f else 0.12f), RoundedCornerShape(15.dp))
+            .background(if (enabled) tintedSurface(tokens.accent, tokens.isDark, 1.6f) else MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, if (enabled) tokens.accent else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(15.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = tokens.accent.copy(alpha = if (enabled) 1f else 0.45f), modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = if (enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.labelMedium, color = if (enabled) tokens.accent else tokens.accent.copy(alpha = 0.5f), maxLines = 1)
+        Text(text, style = MaterialTheme.typography.labelMedium, color = if (enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 
@@ -593,10 +597,10 @@ private fun VaultMediaEditRow(att: Attachment, onRemove: () -> Unit, onOpen: () 
         }
     }
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (tokens.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.55f)).clickable(onClick = onOpen).padding(8.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (tokens.isDark) Color(0xFF202331) else Color(0xFFF1EDF4)).clickable(onClick = onOpen).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(tokens.accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(tintedSurface(tokens.accent, tokens.isDark, 1.8f)), contentAlignment = Alignment.Center) {
             if (isImage && thumb != null) {
                 Image(bitmap = thumb!!.asImageBitmap(), contentDescription = att.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {
@@ -641,8 +645,8 @@ private fun VaultField(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (tokens.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.55f))
-            .border(1.dp, tokens.accent.copy(alpha = 0.20f), shape)
+            .background(if (tokens.isDark) Color(0xFF202331) else Color(0xFFF1EDF4))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
             .padding(horizontal = 14.dp, vertical = if (singleLine) 13.dp else 12.dp)
     ) {
         if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (singleLine) 1 else 2)

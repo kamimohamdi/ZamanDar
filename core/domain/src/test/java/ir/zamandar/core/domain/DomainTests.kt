@@ -350,7 +350,7 @@ class LedgerInsightsTest {
             e("car", BuiltInTemplates.CAR_SERVICE, 122, null, "cost" to "1,200,000")
         )
         val sum = LedgerInsights.summarize(tpls, entries, month).associateBy { it.template.id }
-        assertEquals(4, sum.size)
+        assertEquals(5, sum.size)
         assertEquals(3, sum[BuiltInTemplates.EXPENSES]!!.count)
         assertEquals(85_000.0, sum[BuiltInTemplates.EXPENSES]!!.totalAmount, 1e-6)
         assertEquals(60_000.0, sum[BuiltInTemplates.EXPENSES]!!.thisMonthAmount, 1e-6)
@@ -370,14 +370,19 @@ class LedgerInsightsTest {
     }
 
     @Test fun builtInTemplatesSanity() {
-        assertEquals(4, BuiltInTemplates.all.size)
+        assertEquals(5, BuiltInTemplates.all.size)
         assertTrue(BuiltInTemplates.all.all { it.isBuiltIn })
         assertEquals(BuiltInTemplates.all.map { it.sortOrder }, BuiltInTemplates.all.map { it.sortOrder }.sorted())
-        assertTrue(BuiltInTemplates.all.map { it.id }.toSet().size == 4)
+        assertTrue(BuiltInTemplates.all.map { it.id }.toSet().size == 5)
         for (t in BuiltInTemplates.all) {
-            assertTrue(t.fields.isNotEmpty())
-            assertEquals(t.fields.map { it.id }.toSet().size, t.fields.size)
             assertTrue(t.name.isNotBlank() && t.description.isNotBlank())
+            if (t.kind == "loan") {
+                // سند وام هوشمند فیلدهایش را از مدل قسط می‌سازد و ورودی دستی ندارد.
+                assertTrue(t.fields.isEmpty())
+            } else {
+                assertTrue(t.fields.isNotEmpty())
+                assertEquals(t.fields.map { it.id }.toSet().size, t.fields.size)
+            }
         }
         assertNotNull(BuiltInTemplates.find(BuiltInTemplates.EXPENSES))
         assertNull(BuiltInTemplates.find("nope"))

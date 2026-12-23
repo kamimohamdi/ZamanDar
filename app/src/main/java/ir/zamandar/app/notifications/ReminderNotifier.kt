@@ -367,11 +367,10 @@ object ReminderNotifier {
                 }
                 else -> formatPersianDigits("⏰ ${toPersianCount(dueToday.size)} " + (if (english) " reminders today · next: " else " یادآور برای امروز · نزدیک‌ترین: ")) + dueToday.first().title.ifBlank { if (english) "Reminder" else "یادآور" }
             }
-            // رنگ‌ها هم‌راستا با تم فعلی گوشی/برنامه: در تم تیره زمینهٔ بنفش تیرهٔ هم‌خانواده با نوار اعلان‌ها،
-            // و در تم روشن زمینهٔ شیشه‌ای روشن. نوشته‌ها در هر دو حالت خوانا هستند.
+            // زمینهٔ مات و گوشه‌گرد از منبع XML (بدون کادر مستطیلی نیمه‌شفاف). نوشته‌ها در هر دو تم خوانا هستند.
             val accentLong = harmonizedAccent(settings.accentArgb)
             val accent = (accentLong or 0xFF000000L).toInt()
-            val bg = if (dark) 0xF0222038.toInt() else 0xE9F7F5FF.toInt()
+            val todayBgRes = if (dark) R.drawable.bg_notification_today_dark else R.drawable.bg_notification_today_light
             val titleColor = if (dark) 0xFFF5F3FF.toInt() else 0xFF1B1A2E.toInt()
             val secondary = if (dark) 0xFFC3BDD9.toInt() else 0xFF52506B.toInt()
             val occasionColor = if (dark) 0xFFFFC978.toInt() else 0xFF8A5600.toInt()
@@ -391,7 +390,7 @@ object ReminderNotifier {
                 setTextViewText(R.id.today_gregorian, gregorian)
                 setTextViewText(R.id.today_occasion, occasionText)
                 setTextViewText(R.id.today_reminders, remindersText)
-                setInt(R.id.today_root, "setBackgroundColor", bg)
+                setInt(R.id.today_root, "setBackgroundResource", todayBgRes)
                 setTextColor(R.id.today_title, titleColor)
                 setTextColor(R.id.today_gregorian, secondary)
                 setTextColor(R.id.today_occasion, occasionColor)
@@ -412,7 +411,7 @@ object ReminderNotifier {
                     else -> ""
                 }
                 setTextViewText(R.id.today_occasion, compactThird)
-                setInt(R.id.today_root, "setBackgroundColor", bg)
+                setInt(R.id.today_root, "setBackgroundResource", todayBgRes)
                 setTextColor(R.id.today_title, titleColor)
                 setTextColor(R.id.today_gregorian, secondary)
                 setTextColor(R.id.today_occasion, if (showOccasion) occasionColor else reminderColor)

@@ -38,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,7 +50,10 @@ import ir.zamandar.core.designsystem.component.IconBubble
 import ir.zamandar.core.designsystem.component.TagChip
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.blendColors
+import ir.zamandar.core.designsystem.theme.readableTint
 import ir.zamandar.core.designsystem.theme.backgroundGradient
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.domain.calendar.PersianCalendar
 import ir.zamandar.core.domain.format.Formatters
 import ir.zamandar.core.domain.model.Entry
@@ -204,7 +206,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit) {
     }
 }
 
-/** نوار همیشگی ساخت زمان‌دار جدید با گرادیان زنده */
+/** نوار همیشگی ساخت زمان‌دار جدید روی سطح رنگی مات و آرام */
 @Composable
 private fun CreateBar(onClick: () -> Unit) {
     val tokens = LocalGlassTokens.current
@@ -213,13 +215,13 @@ private fun CreateBar(onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Brush.horizontalGradient(listOf(tokens.accent, tokens.accent.copy(alpha = 0.72f))))
+            .background(blendColors(tokens.accent, Color.Black, 0.06f))
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 18.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)),
+                Modifier.size(38.dp).clip(CircleShape).background(blendColors(tokens.accent, Color.White, 0.2f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text("+", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -227,9 +229,9 @@ private fun CreateBar(onClick: () -> Unit) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text("ساخت زمان‌دار جدید", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("هر چیزی که ارزش ثبت و یادآوری دارد", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+                Text("هر چیزی که ارزش ثبت و یادآوری دارد", color = Color.White, style = MaterialTheme.typography.bodySmall)
             }
-            Icon(ZamanIcons.Sparkle, contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(22.dp))
+            Icon(ZamanIcons.Sparkle, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -251,7 +253,7 @@ private fun FilterRow(current: DateFilter, state: HomeUiState, onSelect: (DateFi
                         Text(
                             text = Formatters.digits(count.toString(), state.settings.showPersianDigits),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (f == current) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (f == current) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -264,6 +266,7 @@ private fun FilterRow(current: DateFilter, state: HomeUiState, onSelect: (DateFi
 @Composable
 private fun WeekStrip(state: HomeUiState, onPick: (Long) -> Unit) {
     val digits = state.settings.showPersianDigits
+    val tokens = LocalGlassTokens.current
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(state.weekDays) { day ->
             val isToday = day == state.today
@@ -275,8 +278,8 @@ private fun WeekStrip(state: HomeUiState, onPick: (Long) -> Unit) {
                     .width(52.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(
-                        if (isToday) LocalGlassTokens.current.accent.copy(alpha = 0.9f)
-                        else if (LocalGlassTokens.current.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.55f)
+                        if (isToday) blendColors(tokens.accent, Color.Black, 0.04f)
+                        else tintedSurface(tokens.accent, tokens.isDark, 0.65f)
                     )
                     .clickable { onPick(day) }
                     .padding(vertical = 10.dp),
@@ -285,7 +288,7 @@ private fun WeekStrip(state: HomeUiState, onPick: (Long) -> Unit) {
                 Text(
                     weekday,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isToday) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isToday) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -411,7 +414,7 @@ fun EntryCard(
                         Icon(
                             Icons.Filled.Delete,
                             contentDescription = "حذف " + entry.title,
-                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                            tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(18.dp)
                         )
                     }

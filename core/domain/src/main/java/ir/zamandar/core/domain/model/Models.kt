@@ -169,9 +169,9 @@ enum class ThemeMode(val title: String) { SYSTEM("هماهنگ با سیستم")
 
 @Serializable
 enum class GlassQuality(val title: String, val description: String) {
-    FULL("کامل", "شیدر AGSL و بلور واقعی — اندروید ۱۳ به بالا"),
-    BALANCED("متعادل", "شفافیت نرم و سریع برای بیشتر گوشی‌ها"),
-    LIGHT("سبک", "کمترین مصرف منابع و بیشترین خوانایی")
+    FULL("کامل", "سطوح مات و یکدست برای خوانایی بالا"),
+    BALANCED("متعادل", "ظاهر پیش‌فرض تیره و آرام با تضاد کافی"),
+    LIGHT("سبک", "کمترین تزئین بصری و تمرکز روی محتوا")
 }
 
 @Serializable
@@ -279,5 +279,7 @@ data class BackupPayload(
     /** اقلام گاوصندوق (شامل رمزها) که همراه کل بسته با رمز پشتیبان رمزنگاری می‌شوند */
     val vaultItems: List<VaultItem> = emptyList(),
     /** فایل‌های رسانهٔ گاوصندوق */
-    val vaultFiles: List<BackupFile> = emptyList()
+    val vaultFiles: List<BackupFile> = emptyList(),
+    /** هوای روزهای ثبت‌شده؛ در پشتیبان‌های قدیمی وجود ندارد و خالی خوانده می‌شود */
+    val weatherDays: List<WeatherRecord> = emptyList()
 )

@@ -63,6 +63,9 @@ import ir.zamandar.core.designsystem.theme.LocalGlassTokens
 import ir.zamandar.core.designsystem.theme.ZamanPalette
 import ir.zamandar.core.designsystem.theme.backgroundGradient
 import ir.zamandar.core.designsystem.theme.harmonizedAccent
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
+import ir.zamandar.core.designsystem.theme.blendColors
 import ir.zamandar.core.domain.format.Formatters
 import ir.zamandar.core.domain.calendar.PrayerTimes
 import ir.zamandar.core.domain.model.AppLanguage
@@ -77,9 +80,9 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
- * صفحه تنظیمات زمان‌دار ۱.۲.۰ — منوی اصلی دسته‌بندی‌شده (سبک تنظیمات تلگرام):
- * هر ردیف یک زیرصفحه مستقل با هدر و بازگشت باز می‌کند. همه اجزا با یک تم شیشه‌ای
- * و پالت بنفش هماهنگ طراحی شده‌اند؛ هیچ رنگ تند یا کنترل ناهماهنگی در ظاهر وجود ندارد.
+ * صفحه تنظیمات زمان‌دار ۱.۳.۰ — منوی اصلی دسته‌بندی‌شده:
+ * هر ردیف یک زیرصفحه مستقل با هدر و بازگشت باز می‌کند. اجزا روی سطوح مات
+ * با پالت هماهنگ قرار می‌گیرند و فقط کنترل‌هایی نمایش داده می‌شوند که واقعاً اثر دارند.
  */
 @Composable
 fun SettingsScreen(
@@ -97,7 +100,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier,
     exactAlarmAllowed: Boolean = true,
-    currentVersion: String = "1.2.0",
+    currentVersion: String = "1.3.0",
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onRequestExactAlarm: (() -> Unit)? = null
 ) {
@@ -251,7 +254,7 @@ private fun GroupTitle(text: String) {
 
 @Composable
 private fun MenuDivider() {
-    Box(Modifier.fillMaxWidth().padding(start = 70.dp, end = 12.dp).height(1.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)))
+    Box(Modifier.fillMaxWidth().padding(start = 70.dp, end = 12.dp).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
 }
 
 @Composable
@@ -267,7 +270,7 @@ private fun MenuRow(icon: ImageVector, title: String, subtitle: String, tint: Co
             Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(6.dp))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -317,16 +320,18 @@ private fun AppearancePage(settings: AppSettings, onUpdate: ((AppSettings) -> Ap
             }
         }
         item {
-            SectionCard("پس‌زمینه", ZamanIcons.Layers, "طیف آرام و هماهنگ با تم برنامه") {
-                val names = listOf("بنفش-آبی", "شبدری", "نیلی", "ارغوانی")
+            SectionCard("پس‌زمینه", ZamanIcons.Layers, "رنگ ثابت و نقش‌های هندسی کم‌رنگ؛ بدون شفافیت یا گرادیان") {
+                val names = listOf("سرمه‌ای بنفش", "ارغوانی گرم", "آبی شب", "سبز زمردی")
                 names.forEachIndexed { i, name ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onUpdate { it.copy(backgroundStyle = i) } }.padding(vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val selectedBg = settings.backgroundStyle == i
                         Box(
-                            Modifier.size(38.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(backgroundGradient(i, tokens.isDark)))
-                                .border(if (settings.backgroundStyle == i) 2.dp else 1.dp, if (settings.backgroundStyle == i) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), CircleShape)
+                            Modifier.size(38.dp).clip(CircleShape)
+                                .background(backgroundGradient(i, tokens.isDark).first())
+                                .border(if (selectedBg) 2.dp else 1.dp, if (selectedBg) readableTint(accent, tokens.isDark) else MaterialTheme.colorScheme.outline, CircleShape)
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
@@ -336,9 +341,7 @@ private fun AppearancePage(settings: AppSettings, onUpdate: ((AppSettings) -> Ap
             }
         }
         item {
-            SectionCard("شیشه و گردی", ZamanIcons.Sparkle, "شفافیت کارت‌ها و گردی گوشه‌ها") {
-                SliderRow("شفافیت شیشه", settings.glassAlpha, 0.25f..0.90f, persian, { v -> onUpdate { it.copy(glassAlpha = v) } }) { v -> Formatters.digits(((v - 0.25f) / 0.65f * 100).toInt().coerceIn(0, 100).toString(), persian) + "٪" }
-                Spacer(Modifier.height(4.dp))
+            SectionCard("گردی سطوح", ZamanIcons.Sparkle, "کارت‌ها و کنترل‌ها گوشه‌های گرد دارند؛ مقدار بیشتر، گردی را افزون‌تر می‌کند") {
                 SliderRow("گردی گوشه‌ها", settings.cornerRadiusDp, 8f..36f, persian, { v -> onUpdate { it.copy(cornerRadiusDp = v) } }) { v -> Formatters.digits(v.toInt().toString(), persian) + " dp" }
             }
         }
@@ -379,26 +382,6 @@ private fun FontPage(settings: AppSettings, onUpdate: ((AppSettings) -> AppSetti
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("تغییر زبان جهت چیدمان (راست‌به‌چپ/چپ‌به‌راست) را عوض می‌کند.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        item {
-            SectionCard("کیفیت شیشه", ZamanIcons.Sparkle, "بر اساس قدرت گوشی انتخاب کن") {
-                GlassQuality.entries.forEach { q ->
-                    val selected = settings.glassQuality == q
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp)).clickable { onUpdate { it.copy(glassQuality = q) } }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioDot(selected = selected)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(q.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                            Text(q.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                SwitchRow("کاهش شفافیت", "برای خوانایی بیشتر یا گوشی‌های ضعیف", settings.reduceTransparency) { v -> onUpdate { it.copy(reduceTransparency = v) } }
             }
         }
     }
@@ -469,16 +452,16 @@ private fun PrayerCitySettingsCard(settings: AppSettings, onUpdate: ((AppSetting
     var showPicker by rememberSaveable { mutableStateOf(false) }
     SectionCard("اوقات شرعی", ZamanIcons.Clock, "شهر خود را انتخاب کنید تا اذان‌ها و اوقات شرعی بر اساس موقعیت همان شهر محاسبه شود") {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(accent.copy(alpha = 0.10f)).clickable { showPicker = true }.padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tintedSurface(accent, tokens.isDark, 1.5f)).clickable { showPicker = true }.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
                 Text("شهر انتخاب‌شده", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(2.dp))
-                Text(city.name + " · " + city.province, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = accent)
+                Text(city.name + " · " + city.province, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = readableTint(accent, tokens.isDark))
             }
             Spacer(Modifier.width(8.dp))
-            Text("تغییر شهر", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = accent)
+            Text("تغییر شهر", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = readableTint(accent, tokens.isDark))
         }
         Spacer(Modifier.height(8.dp))
         val lat = Formatters.digits(String.format(Locale.US, "%.2f", city.latitude), persian).replace(".", "٫")
@@ -509,6 +492,8 @@ private fun PrayerCitySettingsCard(settings: AppSettings, onUpdate: ((AppSetting
 /** پنجرهٔ تمام‌عرض انتخاب شهر با جست‌وجوی زنده؛ ۱۳۰۰+ شهر ایران، هر شهر با نام استان. */
 @Composable
 private fun PrayerCityPickerSheet(current: PrayerTimes.City, persianDigits: Boolean, accent: Color, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val pickerTokens = LocalGlassTokens.current
+    val pickerAccent = readableTint(accent, pickerTokens.isDark)
     var query by remember { mutableStateOf("") }
     val filtered = remember(query) {
         val q = normalizeCitySearch(query)
@@ -539,9 +524,9 @@ private fun PrayerCityPickerSheet(current: PrayerTimes.City, persianDigits: Bool
                             Text(Formatters.digits("${PrayerTimes.cities.size} شهر در سراسر ایران", persianDigits), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Box(
-                            Modifier.size(46.dp).clip(CircleShape).background(accent.copy(alpha = 0.14f)).clickable(onClick = onDismiss),
+                            Modifier.size(46.dp).clip(CircleShape).background(tintedSurface(accent, pickerTokens.isDark, 1.8f)).clickable(onClick = onDismiss),
                             contentAlignment = Alignment.Center
-                        ) { Text("✕", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = accent) }
+                        ) { Text("✕", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = pickerAccent) }
                     }
                     Spacer(Modifier.height(12.dp))
                     BasicTextField(
@@ -552,7 +537,7 @@ private fun PrayerCityPickerSheet(current: PrayerTimes.City, persianDigits: Bool
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
                             Box(
-                                Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(18.dp)).background(accent.copy(alpha = 0.09f)).padding(horizontal = 14.dp),
+                                Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(18.dp)).background(tintedSurface(accent, pickerTokens.isDark, 1.2f)).padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.CenterStart
                             ) {
                                 if (query.isEmpty()) Text("جست‌وجو: نام شهر یا استان…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -577,14 +562,14 @@ private fun PrayerCityPickerSheet(current: PrayerTimes.City, persianDigits: Bool
                             items(filtered, key = { it.province + "|" + it.name }) { c ->
                                 val selected = c.name == current.name && c.province == current.province
                                 Row(
-                                    Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(16.dp)).background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent).clickable { onPick(PrayerTimes.cityKey(c)) }.padding(horizontal = 14.dp, vertical = 11.dp),
+                                    Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(16.dp)).background(if (selected) tintedSurface(accent, pickerTokens.isDark, 1.8f) else Color.Transparent).clickable { onPick(PrayerTimes.cityKey(c)) }.padding(horizontal = 14.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(c.name, style = MaterialTheme.typography.titleSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold, color = if (selected) accent else MaterialTheme.colorScheme.onSurface)
+                                        Text(c.name, style = MaterialTheme.typography.titleSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold, color = if (selected) pickerAccent else MaterialTheme.colorScheme.onSurface)
                                         Text(c.province, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    if (selected) Text("✓ انتخاب فعلی", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accent)
+                                    if (selected) Text("✓ انتخاب فعلی", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = pickerAccent)
                                 }
                             }
                         }
@@ -665,7 +650,7 @@ private fun RemindersPage(
                         val selected = settings.snoozeMinutes == minutes
                         Box(
                             Modifier.clip(RoundedCornerShape(50))
-                                .background(if (selected) accent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                                .background(if (selected) tintedSurface(accent, tokens.isDark, 1.8f) else if (tokens.isDark) Color(0xFF232636) else Color(0xFFEEECF3))
                                 .clickable { onUpdate { it.copy(snoozeMinutes = minutes) } }
                                 .padding(horizontal = 14.dp, vertical = 7.dp)
                         ) {
@@ -673,7 +658,7 @@ private fun RemindersPage(
                                 "‏" + Formatters.digits(minutes.toString(), settings.showPersianDigits) + " دقیقه",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (selected) readableTint(accent, tokens.isDark) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -770,9 +755,8 @@ private fun BackupPage(
                 MenuDivider()
                 MenuRow(ZamanIcons.Table, "خروجی اکسل، ورد و CSV", "ساخت فایل واقعی از زمان‌دارها برای نگه‌داری طولانی", accent, onOpenExport)
                 Spacer(Modifier.height(8.dp))
-                Text("پشتیبان کامل به‌صورت فایل رمزنگاری‌شده .zdb در محلی که خودت با پنجره انتخاب فایل اندروید انتخاب می‌کنی ذخیره می‌شود؛ می‌توانی در دانلود، درایو یا حافظه جانبی نگهداری‌اش کنی.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("پشتیبان کامل فقط با درخواست خودت به‌صورت فایل رمزنگاری‌شده .zdb در محلی که انتخاب می‌کنی ذخیره می‌شود؛ می‌توانی در دانلود، درایو یا حافظه جانبی نگهداری‌اش کنی. نسخه ۱.۳.۰ پشتیبان‌گیری خودکار یا زمان‌بندی‌شده ندارد.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
-                SwitchRow("پشتیبان خودکار", "یادآوری دوره‌ای پشتیبان‌گیری", settings.autoBackup) { v -> onUpdate { it.copy(autoBackup = v) } }
             }
         }
         item {
@@ -1146,7 +1130,7 @@ private fun SectionCard(title: String, icon: ImageVector, subtitle: String, cont
 private fun RadioDot(selected: Boolean) {
     val accent = LocalGlassTokens.current.accent
     Box(
-        Modifier.size(22.dp).clip(CircleShape).border(2.dp, if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), CircleShape),
+        Modifier.size(22.dp).clip(CircleShape).border(2.dp, if (selected) accent else MaterialTheme.colorScheme.outline, CircleShape),
         contentAlignment = Alignment.Center
     ) { if (selected) Box(Modifier.size(11.dp).clip(CircleShape).background(accent)) }
 }
@@ -1177,8 +1161,8 @@ private fun SettingsSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
             checkedTrackColor = accent,
             checkedBorderColor = accent,
             uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            uncheckedTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-            uncheckedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+            uncheckedBorderColor = MaterialTheme.colorScheme.outline
         )
     )
 }
@@ -1210,7 +1194,7 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
             colors = SliderDefaults.colors(
                 thumbColor = tokens.accent,
                 activeTrackColor = tokens.accent,
-                inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
                 activeTickColor = Color.Transparent,
                 inactiveTickColor = Color.Transparent
             )

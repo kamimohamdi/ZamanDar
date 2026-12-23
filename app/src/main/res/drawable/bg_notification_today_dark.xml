@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- زمینهٔ مات و گوشه‌گرد اعلان دائمی «امروز»؛ بدون کادر مستطیلی نیمه‌شفاف داخل کارت سیستم. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#171925" />
+    <stroke android:width="1dp" android:color="#2A2D40" />
+    <corners android:radius="20dp" />
+</shape>

@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,8 @@ import ir.zamandar.core.designsystem.component.SectionTitle
 import ir.zamandar.core.designsystem.component.TagChip
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.domain.calendar.PersianCalendar
 import ir.zamandar.core.domain.format.Formatters
 import ir.zamandar.core.domain.model.Entry
@@ -190,7 +193,7 @@ private fun LedgerCard(summary: LedgerSummary, persianDigits: Boolean, onClick: 
         cornerRadius = 24.dp,
         tint = tint,
         alpha = 0.30f,
-        borderColor = tint.copy(alpha = 0.30f),
+        borderColor = tint,
         onClick = onClick,
         contentPadding = PaddingValues(14.dp)
     ) {
@@ -200,10 +203,10 @@ private fun LedgerCard(summary: LedgerSummary, persianDigits: Boolean, onClick: 
                 Spacer(Modifier.weight(1f))
                 if (!template.isBuiltIn) {
                     Box(
-                        Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(tint.copy(alpha = 0.12f)).clickable(onClick = onEdit),
+                        Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(tintedSurface(tint, MaterialTheme.colorScheme.surface.luminance() < 0.4f, 1.6f)).clickable(onClick = onEdit),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Filled.Edit, contentDescription = "ویرایش سند ${template.name}", tint = tint, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Filled.Edit, contentDescription = "ویرایش سند ${template.name}", tint = readableTint(tint, MaterialTheme.colorScheme.surface.luminance() < 0.4f), modifier = Modifier.size(15.dp))
                     }
                 }
             }
@@ -294,7 +297,7 @@ fun LedgerDetailScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item("summary") {
-                GlassCard(tint = tint, alpha = 0.30f, borderColor = tint.copy(alpha = 0.30f), cornerRadius = 24.dp) {
+                GlassCard(tint = tint, alpha = 0.30f, borderColor = tint, cornerRadius = 24.dp) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconBubble(icon = ZamanIcons.forName(template.icon), tint = tint, size = 46.dp)
                         Spacer(Modifier.width(12.dp))
@@ -373,21 +376,22 @@ fun LedgerDetailScreen(
 /** سطر یادآور داخل سند: زمان، وضعیت و دکمه انجام/بازگردانی */
 @Composable
 internal fun InDocumentReminderRow(entry: Entry, tint: Color, persianDigits: Boolean, is24h: Boolean, onClick: () -> Unit, onToggle: () -> Unit) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.4f
     val at = entry.reminderAtMillis ?: return
     val zoned = remember(at) { java.time.ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(at), java.time.ZoneId.systemDefault()) }
     val epochDay = zoned.toLocalDate().toEpochDay()
     val done = entry.reminderDone
     val past = at < System.currentTimeMillis()
-    val statusColor = when { done -> Color(0xFF2E9D6A); past -> Color(0xFF8A8F98); else -> tint }
+    val statusColor = readableTint(when { done -> Color(0xFF2E9D6A); past -> Color(0xFF8A8F98); else -> tint }, dark)
     val statusText = when { done -> "انجام شد"; past -> "زمان گذشته"; else -> "فعال" }
     GlassCard(onClick = onClick, tint = tint, alpha = 0.22f, cornerRadius = 20.dp, contentPadding = PaddingValues(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(if (done) Color(0xFF2E9D6A) else tint.copy(alpha = 0.15f)).clickable(onClick = onToggle),
+                Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(if (done) Color(0xFF2E9D6A) else tintedSurface(tint, dark, 1.8f)).clickable(onClick = onToggle),
                 contentAlignment = Alignment.Center
             ) {
                 if (done) Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
-                else Icon(Icons.Filled.Notifications, contentDescription = "علامت انجام یادآور ${entry.title}", tint = tint, modifier = Modifier.size(18.dp))
+                else Icon(Icons.Filled.Notifications, contentDescription = "علامت انجام یادآور ${entry.title}", tint = readableTint(tint, dark), modifier = Modifier.size(18.dp))
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -412,14 +416,15 @@ internal fun InDocumentReminderRow(entry: Entry, tint: Color, persianDigits: Boo
 @Composable
 internal fun LedgerEntryRow(entry: Entry, template: Template, persianDigits: Boolean, calendarSystem: ir.zamandar.core.domain.model.CalendarSystem, onClick: () -> Unit, onToggleDone: () -> Unit, onDelete: (() -> Unit)? = null) {
     val tint = Color(EntryFormat.parseColor(template.colorHex))
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.4f
     GlassCard(onClick = onClick, cornerRadius = 20.dp, contentPadding = PaddingValues(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(if (entry.done) tint else tint.copy(alpha = 0.14f)).clickable(onClick = onToggleDone),
+                Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(if (entry.done) tint else tintedSurface(tint, dark, 1.8f)).clickable(onClick = onToggleDone),
                 contentAlignment = Alignment.Center
             ) {
                 if (entry.done) Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
-                else Icon(ZamanIcons.forName(entry.icon), contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                else Icon(ZamanIcons.forName(entry.icon), contentDescription = null, tint = readableTint(tint, dark), modifier = Modifier.size(18.dp))
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -440,11 +445,11 @@ internal fun LedgerEntryRow(entry: Entry, template: Template, persianDigits: Boo
             }
             entry.amount?.let {
                 Spacer(Modifier.width(8.dp))
-                Text(Formatters.formatMoney(it, entry.unit, persianDigits), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = tint, fontSize = 12.sp)
+                Text(Formatters.formatMoney(it, entry.unit, persianDigits), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = readableTint(tint, dark), fontSize = 12.sp)
             }
             if (onDelete != null) {
                 Spacer(Modifier.width(4.dp))
-                Box(Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFFD9534F).copy(alpha = 0.10f)).clickable(onClick = onDelete), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(tintedSurface(Color(0xFFD9534F), dark, 1.4f)).clickable(onClick = onDelete), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.Delete, contentDescription = "حذف ${entry.title}", tint = Color(0xFFD9534F), modifier = Modifier.size(15.dp))
                 }
             }

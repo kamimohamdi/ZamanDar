@@ -52,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
@@ -70,6 +69,8 @@ import ir.zamandar.core.designsystem.component.IconBubble
 import ir.zamandar.core.designsystem.component.TagChip
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
+import ir.zamandar.core.designsystem.theme.readableTint
+import ir.zamandar.core.designsystem.theme.tintedSurface
 import ir.zamandar.core.domain.calendar.PersianCalendar
 import ir.zamandar.core.domain.excel.FormulaEvaluator
 import ir.zamandar.core.domain.format.Formatters
@@ -124,11 +125,11 @@ fun ComposerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) },
         dragHandle = {
-            Box(Modifier.padding(vertical = 8.dp).size(width = 44.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)))
+            Box(Modifier.padding(vertical = 8.dp).size(width = 44.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outline))
         }
     ) {
         ComposerContent(state, onChange, onSave, onDismiss, templates, onPickTemplate, persianDigits, onDelete, compactTop = compactTop)
@@ -244,13 +245,14 @@ fun ComposerContent(
             AppIcons.choices.forEach { (name, _) ->
                 val selected = state.icon == name
                 val tint = Color(EntryFormat.parseColor(state.colorHex))
+                val dark = LocalGlassTokens.current.isDark
                 Box(
                     Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) tint else tint.copy(alpha = 0.10f))
+                        .background(if (selected) tint else tintedSurface(tint, dark, 1.4f))
                         .clickable { onChange(state.copy(icon = name)) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(ZamanIcons.forName(name), contentDescription = null, tint = if (selected) Color.White else tint, modifier = Modifier.size(21.dp))
+                    Icon(ZamanIcons.forName(name), contentDescription = null, tint = if (selected) Color.White else readableTint(tint, dark), modifier = Modifier.size(21.dp))
                 }
             }
         }
@@ -432,7 +434,7 @@ private fun SectionLabel(text: String) {
 private fun GlassIconButtonSmall(onClick: () -> Unit, contentDescription: String, content: @Composable () -> Unit) {
     Box(
         Modifier.size(38.dp).clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) { content() }
@@ -450,8 +452,8 @@ private fun GlassField(
     keyboardType: KeyboardType = KeyboardType.Text
 ) {
     val tokens = LocalGlassTokens.current
-    val bg = if (tokens.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.65f)
-    val border = if (tokens.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.9f)
+    val bg = MaterialTheme.colorScheme.surfaceVariant
+    val border = MaterialTheme.colorScheme.outline
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
@@ -469,7 +471,7 @@ private fun GlassField(
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
+                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     inner()
                 }
             }
@@ -511,8 +513,8 @@ private fun OptionalSectionCard(item: OptionalSection, modifier: Modifier = Modi
         modifier = modifier
             .clip(shape)
             .background(
-                if (item.checked) accent.copy(alpha = if (tokens.isDark) 0.16f else 0.10f)
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = if (tokens.isDark) 0.05f else 0.035f)
+                if (item.checked) tintedSurface(accent, tokens.isDark, 1.8f)
+                else MaterialTheme.colorScheme.surfaceVariant
             )
             .clickable { item.onChecked(!item.checked) }
             .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -522,13 +524,13 @@ private fun OptionalSectionCard(item: OptionalSection, modifier: Modifier = Modi
                 modifier = Modifier
                     .size(34.dp)
                     .clip(RoundedCornerShape(11.dp))
-                    .background(if (item.checked) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+                    .background(if (item.checked) tintedSurface(accent, tokens.isDark, 1.5f) else MaterialTheme.colorScheme.surface),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = item.icon,
                     contentDescription = null,
-                    tint = if (item.checked) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (item.checked) readableTint(accent, tokens.isDark) else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -536,7 +538,7 @@ private fun OptionalSectionCard(item: OptionalSection, modifier: Modifier = Modi
             Text(
                 text = item.title,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (item.checked) accent else MaterialTheme.colorScheme.onSurface,
+                color = if (item.checked) readableTint(accent, tokens.isDark) else MaterialTheme.colorScheme.onSurface,
                 fontWeight = if (item.checked) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -552,8 +554,8 @@ private fun OptionalSectionCard(item: OptionalSection, modifier: Modifier = Modi
                     checkedTrackColor = accent,
                     checkedBorderColor = accent,
                     uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    uncheckedTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-                    uncheckedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)
+                    uncheckedTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
                 )
             )
         }
@@ -584,10 +586,10 @@ private fun DateSelector(
                     .padding(4.dp)
             ) {
                 Box(
-                    Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(tokens.accent.copy(alpha = 0.14f)),
+                    Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(tintedSurface(tokens.accent, tokens.isDark, 1.8f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Filled.DateRange, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.DateRange, contentDescription = null, tint = readableTint(tokens.accent, tokens.isDark), modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -606,7 +608,7 @@ private fun DateSelector(
                 Text(
                     "انتخاب از تقویم",
                     style = MaterialTheme.typography.labelSmall,
-                    color = tokens.accent,
+                    color = readableTint(tokens.accent, tokens.isDark),
                     textAlign = TextAlign.Center,
                     modifier = Modifier.widthIn(max = 72.dp)
                 )
@@ -642,14 +644,14 @@ fun LivePreview(state: ComposerState, persianDigits: Boolean) {
         cornerRadius = 24.dp,
         tint = tint,
         alpha = 0.28f,
-        borderColor = tint.copy(alpha = 0.35f),
+        borderColor = readableTint(tint, tokens.isDark),
         contentPadding = PaddingValues(14.dp)
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("پیش‌نمایش زنده", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
-                if (state.pinned) TagChip("سنجاق", tint = tint)
+                if (state.pinned) TagChip("سنجاق", tint = readableTint(tint, tokens.isDark))
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.Top) {
@@ -660,7 +662,7 @@ fun LivePreview(state: ComposerState, persianDigits: Boolean) {
                         text = state.title.ifBlank { "نام زمان‌دار" },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (state.title.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurface,
+                        color = if (state.title.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -673,11 +675,11 @@ fun LivePreview(state: ComposerState, persianDigits: Boolean) {
                         Text(dateText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (state.sections.reminder && state.reminderAtMillis != null) {
                             Spacer(Modifier.width(8.dp))
-                            Icon(Icons.Filled.Notifications, contentDescription = "یادآور", tint = tint, modifier = Modifier.size(13.dp))
+                            Icon(Icons.Filled.Notifications, contentDescription = "یادآور", tint = readableTint(tint, tokens.isDark), modifier = Modifier.size(13.dp))
                         }
-                        if (state.sections.tags) state.tags.forEach { tag -> Spacer(Modifier.width(6.dp)); TagChip("#$tag", tint = tint) }
+                        if (state.sections.tags) state.tags.forEach { tag -> Spacer(Modifier.width(6.dp)); TagChip("#$tag", tint = readableTint(tint, tokens.isDark)) }
                         Spacer(Modifier.weight(1f))
-                        if (state.done) Icon(Icons.Filled.Check, contentDescription = "انجام‌شده", tint = tint, modifier = Modifier.size(16.dp))
+                        if (state.done) Icon(Icons.Filled.Check, contentDescription = "انجام‌شده", tint = readableTint(tint, tokens.isDark), modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -695,7 +697,7 @@ private fun TablePreview(state: ComposerState, persianDigits: Boolean) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         columns.forEachIndexed { ci, col ->
             Column(
-                Modifier.clip(RoundedCornerShape(10.dp)).background(LocalGlassTokens.current.accent.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 5.dp)
+                Modifier.clip(RoundedCornerShape(10.dp)).background(tintedSurface(LocalGlassTokens.current.accent, LocalGlassTokens.current.isDark, 1.0f)).padding(horizontal = 8.dp, vertical = 5.dp)
             ) {
                 Text(col.label.ifBlank { "ستون ${ci + 1}" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val first = state.tableRows.firstOrNull()?.getOrNull(ci).orEmpty()
@@ -715,7 +717,7 @@ private fun ChecklistEditor(state: ComposerState, onChange: (ComposerState) -> U
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(24.dp).clip(CircleShape)
-                        .background(if (item.done) LocalGlassTokens.current.accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                        .background(if (item.done) LocalGlassTokens.current.accent else MaterialTheme.colorScheme.outline)
                         .clickable {
                             val next = state.checklist.toMutableList()
                             next[index] = item.copy(done = !item.done)
@@ -809,6 +811,7 @@ private fun ReminderEditor(state: ComposerState, onChange: (ComposerState) -> Un
     SectionLabel("یادآور")
     val tokens = LocalGlassTokens.current
     val accent = tokens.accent
+    val readableAccent = readableTint(accent, tokens.isDark)
     val millis = state.reminderAtMillis
     val zone = remember { java.time.ZoneId.systemDefault() }
     val now = remember(millis, state.dateEpochDay) { java.time.ZonedDateTime.now(zone) }
@@ -865,8 +868,8 @@ private fun ReminderEditor(state: ComposerState, onChange: (ComposerState) -> Un
     GlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(14.dp)) {
         Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(34.dp).clip(CircleShape).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Box(Modifier.size(34.dp).clip(CircleShape).background(tintedSurface(accent, tokens.isDark, 1.8f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = readableAccent, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -874,7 +877,7 @@ private fun ReminderEditor(state: ComposerState, onChange: (ComposerState) -> Un
                         if (millis == null) "یادآور خاموش است" else Formatters.formatTime(hour, minute, use24, persianDigits),
                         style = if (millis == null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
-                        color = if (millis == null) MaterialTheme.colorScheme.onSurface else accent
+                        color = if (millis == null) MaterialTheme.colorScheme.onSurface else readableAccent
                     )
                     if (millis != null) {
                         Text(dateSummary, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -898,12 +901,12 @@ private fun ReminderEditor(state: ComposerState, onChange: (ComposerState) -> Un
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
-                GradientButton(text = "فعال‌سازی یادآور", onClick = { enableDefault() }, colors = listOf(accent, accent.copy(alpha = 0.72f)), height = 42.dp, modifier = Modifier.fillMaxWidth())
+                GradientButton(text = "فعال‌سازی یادآور", onClick = { enableDefault() }, colors = listOf(accent), height = 42.dp, modifier = Modifier.fillMaxWidth())
             } else {
                 Spacer(Modifier.height(10.dp))
                 // خلاصهٔ زمان دقیق
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(accent.copy(alpha = 0.10f)).padding(horizontal = 10.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tintedSurface(accent, tokens.isDark, 1.4f)).padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("⏰", fontSize = 14.sp)
@@ -912,7 +915,7 @@ private fun ReminderEditor(state: ComposerState, onChange: (ComposerState) -> Un
                         "یادآور: " + dateSummary + " · " + Formatters.formatTime(hour, minute, use24, persianDigits),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = accent,
+                        color = readableAccent,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1007,13 +1010,13 @@ private fun ReminderEditor(state: ComposerState, onChange: (ComposerState) -> Un
 @Composable
 private fun TimeDialChip(label: String, selected: Boolean, accent: Color, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val tokens = LocalGlassTokens.current
-    val bg = if (selected) accent else if (tokens.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.55f)
+    val bg = if (selected) accent else MaterialTheme.colorScheme.surfaceVariant
     Box(
         modifier = modifier
             .height(38.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
-            .then(if (!selected) Modifier.clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.04f)) else Modifier)
+            .then(if (!selected) Modifier.clip(RoundedCornerShape(12.dp)).background(tintedSurface(accent, tokens.isDark, 0.85f)) else Modifier)
             .clickable(onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
@@ -1090,7 +1093,7 @@ private fun TableEditor(state: ComposerState, onChange: (ComposerState) -> Unit)
                             modifier = Modifier.weight(1f)
                         )
                         Box(
-                            Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f)).clickable {
+                            Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.errorContainer).clickable {
                                 onChange(state.copy(tableRows = state.tableRows.toMutableList().also { it.removeAt(ri) }))
                             },
                             contentAlignment = Alignment.Center

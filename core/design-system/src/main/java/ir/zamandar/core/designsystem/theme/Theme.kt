@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.zamandar.core.designsystem.R
+import kotlin.math.roundToInt
 
 /** فونت‌های همراه برنامه: فارسی وزیرمتن، لاتین Inter (به صورت سیستمی/پیش‌فرض) */
 val VazirmatnFamily = FontFamily(
@@ -26,7 +27,7 @@ val VazirmatnFamily = FontFamily(
     Font(R.font.vazirmatn_bold, FontWeight.Bold)
 )
 
-/** رنگ‌ها و اندازه‌های شیشه که از تنظیمات کاربر می‌آید */
+/** رنگ‌ها و اندازه‌های پوسته که از تنظیمات کاربر می‌آید */
 @Immutable
 data class GlassTokens(
     val accent: Color,
@@ -38,61 +39,97 @@ data class GlassTokens(
 
 val LocalGlassTokens = staticCompositionLocalOf { GlassTokens(Color(0xFF6C5CE7), 0.55f, 28.dp, false, false) }
 
-/** پالت روشن و تیره با لهجه قابل شخصی‌سازی */
+/* --------------------------- ابزار رنگ‌های مات --------------------------- */
+
+/** آمیختن دو رنگ مات؛ خروجی همیشه کانال آلفای کامل دارد تا هیچ وصلهٔ نیمه‌شفافی روی GPU ساخته نشود. */
+fun blendColors(base: Color, tint: Color, fraction: Float): Color {
+    val f = fraction.coerceIn(0f, 1f)
+    return Color(
+        red = base.red + (tint.red - base.red) * f,
+        green = base.green + (tint.green - base.green) * f,
+        blue = base.blue + (tint.blue - base.blue) * f,
+        alpha = 1f
+    )
+}
+
+/** نشستن یک رنگ (حتی نیمه‌شفاف) روی زمینه و حاصل‌کردن یک رنگ کاملاً مات. */
+fun opaqueMix(base: Color, overlay: Color): Color {
+    val a = overlay.alpha.coerceIn(0f, 1f)
+    return blendColors(base, overlay.copy(alpha = 1f), a)
+}
+
+/** سطح رنگی مات و ملایم برای کارت‌های دسته‌بندی‌شده (صورتی/یاسی/نعنایی...) */
+fun tintedSurface(tint: Color, dark: Boolean, emphasis: Float = 1f): Color {
+    val base = if (dark) Color(0xFF171925) else Color(0xFFFFFEFC)
+    val tinted = blendColors(base, tint.copy(alpha = 1f), if (dark) 0.16f else 0.085f)
+    return if (emphasis == 1f) tinted else blendColors(base, tinted, emphasis.coerceIn(0f, 1f))
+}
+
+/** رنگ خوانا از همان هویت رنگی برای متن و آیکون روی سطح مات */
+fun readableTint(tint: Color, dark: Boolean): Color {
+    val solid = tint.copy(alpha = 1f)
+    return if (dark) blendColors(solid, Color.White, 0.34f) else blendColors(solid, Color(0xFF151225), 0.22f)
+}
+
+/** پالت روشن: کاغذ گرم با سطوح مات و کنتراست بالا */
 fun lightScheme(accent: Color) = lightColorScheme(
     primary = accent,
     onPrimary = Color.White,
-    primaryContainer = accent.copy(alpha = 0.16f),
-    onPrimaryContainer = Color(0xFF1C1A3A),
-    secondary = Color(0xFF7C6CF0),
+    primaryContainer = tintedSurface(accent, false, 1.4f),
+    onPrimaryContainer = Color(0xFF272046),
+    secondary = Color(0xFF6558C9),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEAE5FF),
+    secondaryContainer = Color(0xFFECE8F8),
     onSecondaryContainer = Color(0xFF2A2350),
-    tertiary = Color(0xFF1E9BB8),
-    background = Color(0xFFF4F1FB),
-    onBackground = Color(0xFF1B1A2E),
-    surface = Color(0xFFFBF9FF),
-    onSurface = Color(0xFF1B1A2E),
-    surfaceVariant = Color(0xFFEDE8F7),
-    onSurfaceVariant = Color(0xFF6A6785),
-    outline = Color(0xFFB9B3D0),
-    outlineVariant = Color(0xFFE2DDF0),
-    error = Color(0xFFD6455D),
+    tertiary = Color(0xFF167F78),
+    background = Color(0xFFF6F4F1),
+    onBackground = Color(0xFF211F2B),
+    surface = Color(0xFFFFFEFC),
+    onSurface = Color(0xFF211F2B),
+    surfaceVariant = Color(0xFFEFEBF3),
+    onSurfaceVariant = Color(0xFF635F74),
+    outline = Color(0xFF9993A8),
+    outlineVariant = Color(0xFFE3DEE9),
+    error = Color(0xFFBC2945),
     onError = Color.White,
-    errorContainer = Color(0xFFFFE1E6),
-    onErrorContainer = Color(0xFF5A0F1D)
+    errorContainer = Color(0xFFFCE3E7),
+    onErrorContainer = Color(0xFF571321)
 )
 
+/** پالت تیره: سرمه‌ای مرکب، سطوح مات لایه‌ای و لهجه‌های آرام */
 fun darkScheme(accent: Color) = darkColorScheme(
     primary = accent,
     onPrimary = Color.White,
-    primaryContainer = accent.copy(alpha = 0.28f),
-    onPrimaryContainer = Color(0xFFF1EDFF),
-    secondary = Color(0xFFA79BFF),
-    onSecondary = Color(0xFF1E1A3A),
-    secondaryContainer = Color(0xFF39326B),
-    onSecondaryContainer = Color(0xFFEDE8FF),
-    tertiary = Color(0xFF5BC8E0),
-    background = Color(0xFF0F0E1A),
-    onBackground = Color(0xFFECE9F8),
-    surface = Color(0xFF181727),
-    onSurface = Color(0xFFECE9F8),
-    surfaceVariant = Color(0xFF292740),
-    onSurfaceVariant = Color(0xFFA8A3C4),
-    outline = Color(0xFF6A6690),
-    outlineVariant = Color(0xFF322F4C),
-    error = Color(0xFFFF8DA0),
-    onError = Color(0xFF3A0A15),
-    errorContainer = Color(0xFF5C1C2A),
-    onErrorContainer = Color(0xFFFFE1E6)
+    primaryContainer = tintedSurface(accent, true, 1.5f),
+    onPrimaryContainer = Color(0xFFEDE9FF),
+    secondary = Color(0xFFB2A8F5),
+    onSecondary = Color(0xFF201A3D),
+    secondaryContainer = Color(0xFF282A3D),
+    onSecondaryContainer = Color(0xFFE9E7F5),
+    tertiary = Color(0xFF73C9C1),
+    background = Color(0xFF0C0E15),
+    onBackground = Color(0xFFF0EFF5),
+    surface = Color(0xFF171925),
+    onSurface = Color(0xFFF0EFF5),
+    surfaceVariant = Color(0xFF202331),
+    onSurfaceVariant = Color(0xFFAAAEC0),
+    outline = Color(0xFF616579),
+    outlineVariant = Color(0xFF2B2E40),
+    error = Color(0xFFFF9BAA),
+    onError = Color(0xFF450912),
+    errorContainer = Color(0xFF351A20),
+    onErrorContainer = Color(0xFFFFDDE2)
 )
 
-/** رنگ‌های گرادیان پس‌زمینه زنده (متناسب با سبک انتخابی کاربر) */
+/**
+ * پالت‌های پس‌زمینه (سبک ۰ تا ۳). هر سه رنگ در پیش‌نمایش تنظیمات دیده می‌شوند؛
+ * پس‌زمینهٔ اصلی از این پالت یکدست و مات ساخته می‌شود و اشکال هندسی ظریفی روی آن می‌نشیند.
+ */
 fun backgroundGradient(style: Int, dark: Boolean): List<Color> = when (style) {
-    1 -> if (dark) listOf(Color(0xFF1A0F1F), Color(0xFF311A38), Color(0xFF231433)) else listOf(Color(0xFFFBEFFF), Color(0xFFF3DDF5), Color(0xFFE8D9FF))
-    2 -> if (dark) listOf(Color(0xFF0B1024), Color(0xFF18204A), Color(0xFF1E1840)) else listOf(Color(0xFFE9EDFF), Color(0xFFDDE3FF), Color(0xFFECE4FF))
-    3 -> if (dark) listOf(Color(0xFF120F24), Color(0xFF2A1F4A), Color(0xFF1C1A44)) else listOf(Color(0xFFF1E9FF), Color(0xFFE4D8FF), Color(0xFFE4E6FF))
-    else -> if (dark) listOf(Color(0xFF0D0D1C), Color(0xFF1B1740), Color(0xFF0F1E36)) else listOf(Color(0xFFF3EDFF), Color(0xFFE7E0FF), Color(0xFFD9ECFF))
+    1 -> if (dark) listOf(Color(0xFF110D15), Color(0xFF1B1220), Color(0xFF231827)) else listOf(Color(0xFFFBF5F6), Color(0xFFF7EAF0), Color(0xFFF0E3EA))
+    2 -> if (dark) listOf(Color(0xFF0B1017), Color(0xFF101A24), Color(0xFF15232E)) else listOf(Color(0xFFF3F8FB), Color(0xFFE8F2F8), Color(0xFFE4EEF3))
+    3 -> if (dark) listOf(Color(0xFF0B1212), Color(0xFF101C1B), Color(0xFF172826)) else listOf(Color(0xFFF3F9F5), Color(0xFFE8F2EC), Color(0xFFE2EEE8))
+    else -> if (dark) listOf(Color(0xFF0C0E15), Color(0xFF111521), Color(0xFF181C2C)) else listOf(Color(0xFFF8F6FB), Color(0xFFF1EFF8), Color(0xFFEFEAF5))
 }
 
 /**
@@ -190,8 +227,8 @@ private val ZamanTypography = Typography(
 )
 
 /**
- * قالب اصلی برنامه: ارث‌بری از Material3 با تایپوگرافی وزیرمتن و توکن‌های شیشه.
- * همه اندازه‌ها از تنظیمات کاربر (گردی گوشه، مقیاس فاصله، شفافیت) می‌آید.
+ * قالب اصلی برنامه: تایپوگرافی وزیرمتن، سطوح مات و پالت روشن/تیرهٔ آرام.
+ * تنظیمات ظاهری (لهجه، گردی گوشه، مقیاس فونت و سرعت انیمیشن) همچنان اعمال می‌شوند.
  */
 @Composable
 fun ZamanDarTheme(
