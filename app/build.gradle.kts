@@ -28,7 +28,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 5
-        versionName = "1.1.3"
+        versionName = "1.2.1"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -61,6 +61,8 @@ android {
     kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
     buildFeatures { compose = true; buildConfig = true }
     packaging { resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES") } }
+    // در محیط کم‌حافظه (۸ گیگ) lint در بیلد release اجرا نمی‌شود؛ نسخه release بدون minify ساخته می‌شود.
+    lint { checkReleaseBuilds = false; abortOnError = false }
 }
 
 dependencies {

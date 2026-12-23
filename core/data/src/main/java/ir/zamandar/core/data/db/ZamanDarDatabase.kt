@@ -11,7 +11,7 @@ import net.zetetic.database.sqlcipher.SQLiteOpenHelper
  */
 object ZamanDarDatabase {
     const val DB_NAME = "zamandar.db"
-    const val DB_VERSION = 5
+    const val DB_VERSION = 6
 
     private var helper: Helper? = null
 
@@ -63,7 +63,10 @@ object ZamanDarDatabase {
         db.rawExecSQL("CREATE INDEX IF NOT EXISTS idx_entries_date ON entries(dateEpochDay)")
         db.rawExecSQL("CREATE INDEX IF NOT EXISTS idx_entries_template ON entries(templateId)")
         db.rawExecSQL("CREATE INDEX IF NOT EXISTS idx_entries_reminder ON entries(reminderAtMillis)")
-        db.rawExecSQL("CREATE TABLE IF NOT EXISTS templates (id TEXT PRIMARY KEY, name TEXT NOT NULL, icon TEXT, colorHex TEXT, description TEXT, fields TEXT, isBuiltIn INTEGER DEFAULT 0, sortOrder INTEGER DEFAULT 0)")
+        db.rawExecSQL("CREATE TABLE IF NOT EXISTS templates (id TEXT PRIMARY KEY, name TEXT NOT NULL, icon TEXT, colorHex TEXT, description TEXT, fields TEXT, isBuiltIn INTEGER DEFAULT 0, sortOrder INTEGER DEFAULT 0, kind TEXT DEFAULT 'ledger', folder TEXT DEFAULT '')")
+        // نسخه ۶: نوع سند (دفتر دلخواه / وام هوشمند) و پوشه‌بندی اسناد؛ روی پایگاه داده قدیمی هم بی‌خطر افزوده می‌شود.
+        ensureColumn(db, "templates", "kind", "TEXT DEFAULT 'ledger'")
+        ensureColumn(db, "templates", "folder", "TEXT DEFAULT ''")
         db.rawExecSQL("CREATE TABLE IF NOT EXISTS vault_items (id TEXT PRIMARY KEY, title TEXT NOT NULL, username TEXT, passwordEnc TEXT, url TEXT, notes TEXT, category TEXT, favorite INTEGER DEFAULT 0, createdMillis INTEGER, updatedMillis INTEGER, mediaEnc TEXT NOT NULL DEFAULT '')")
         // نسخه ۵: ستون mediaEnc برای فهرست رمزنگاری‌شده عکس‌ها و فیلم‌های گاوصندوق.
         // روی پایگاه داده‌های قدیمی که جدولشان بدون این ستون ساخته شده، یک‌بار و به‌صورت idempotent اضافه می‌شود.

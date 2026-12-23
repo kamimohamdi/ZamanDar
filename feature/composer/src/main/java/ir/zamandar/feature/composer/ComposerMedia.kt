@@ -1,6 +1,7 @@
 package ir.zamandar.feature.composer
 
 import android.Manifest
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,6 +21,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,10 +33,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,7 +55,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -54,15 +65,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import ir.zamandar.core.designsystem.component.GlassCard
+import ir.zamandar.core.designsystem.component.GlassIconButton
 import ir.zamandar.core.designsystem.component.GlassPill
 import ir.zamandar.core.designsystem.component.IconBubble
 import ir.zamandar.core.designsystem.component.ZamanIcons
@@ -141,6 +164,17 @@ private fun decodeThumbnail(path: String, maxPx: Int): Bitmap? = runCatching {
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
     while (bounds.outWidth / (sample * 2) >= maxPx && bounds.outHeight / (sample * 2) >= maxPx) sample *= 2
+    BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()
+
+/** رمزگشایی نسخهٔ نمایشی عکس با کاهش مقیاس تا ضلع بزرگ‌تر از [maxPx] بیشتر نشود (برای پیش‌نمایش تمام‌صفحه) */
+private fun decodeForPreview(path: String, maxPx: Int): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val longest = maxOf(bounds.outWidth, bounds.outHeight)
+    var sample = 1
+    while (longest / (sample * 2) >= maxPx) sample *= 2
     BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
 }.getOrNull()
 
@@ -254,6 +288,317 @@ class VoicePlayer {
         player = null
         runCatching { p.stop() }
         runCatching { p.release() }
+    }
+}
+
+/* --------------------------- نمایش و باز کردن پیوست --------------------------- */
+
+/**
+ * پیوست را با اجازه موقت خواندن از طریق FileProvider به برنامه مناسب گوشی می‌سپارد.
+ * هرگز استثنا پرتاب نمی‌کند؛ null یعنی با موفقیت به برنامه بیرونی سپرده شد و در غیر این صورت
+ * متن خطای مناسب برای نمایش به کاربر برمی‌گردد. در گاوصندوق هم از همین تابع استفاده می‌شود.
+ */
+fun openAttachmentExternally(context: Context, attachment: Attachment): String? = openFailureMessage(tryOpenAttachmentExternally(context, attachment))
+
+/** نتیجه تلاش برای باز کردن پیوست با برنامه بیرونی */
+private sealed interface OpenAttachmentResult {
+    object Opened : OpenAttachmentResult
+    object Missing : OpenAttachmentResult
+    object NoApp : OpenAttachmentResult
+    object Failed : OpenAttachmentResult
+}
+
+private fun tryOpenAttachmentExternally(context: Context, attachment: Attachment): OpenAttachmentResult {
+    val file = File(attachment.storedPath)
+    if (!file.exists()) return OpenAttachmentResult.Missing
+    val mime = attachment.mime.ifBlank { "application/octet-stream" }
+    return try {
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+        val view = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            clipData = ClipData.newRawUri(attachment.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(view, "باز کردن «${attachment.name}»").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+        OpenAttachmentResult.Opened
+    } catch (_: android.content.ActivityNotFoundException) {
+        OpenAttachmentResult.NoApp
+    } catch (_: Throwable) {
+        OpenAttachmentResult.Failed
+    }
+}
+
+private fun openFailureMessage(result: OpenAttachmentResult): String? = when (result) {
+    OpenAttachmentResult.Opened -> null
+    OpenAttachmentResult.Missing -> "فایل این پیوست روی حافظه پیدا نشد؛ شاید حذف شده باشد."
+    OpenAttachmentResult.NoApp -> "برنامه‌ای برای باز کردن این نوع فایل روی گوشی نصب نیست."
+    OpenAttachmentResult.Failed -> "باز کردن این پیوست ممکن نشد."
+}
+
+private sealed interface PhotoLoad {
+    object Loading : PhotoLoad
+    data class Ready(val bitmap: Bitmap) : PhotoLoad
+    object Failed : PhotoLoad
+}
+
+/**
+ * نمایشگر تمام‌صفحه پیوست؛ مشترک بین شیت زمان‌دار و گاوصندوق.
+ * عکس: داخل خود برنامه با بزرگ‌نمایی دو انگشتی/دوبار ضربه و امکان باز کردن در گالری.
+ * ویس: پخش داخلی. ویدیو و فایل: سپردن به برنامه‌های گوشی با پیام خطای شفاف.
+ */
+@Composable
+fun AttachmentPreviewDialog(
+    attachment: Attachment,
+    persianDigits: Boolean = true,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val tokens = LocalGlassTokens.current
+    val isImage = attachment.kind == "image" || attachment.mime.startsWith("image/")
+    val isVideo = attachment.kind == "video" || attachment.mime.startsWith("video/")
+    val isAudio = attachment.kind == "voice" || attachment.mime.startsWith("audio/")
+    val sizeText = remember(attachment.storedPath) {
+        readableSize(runCatching { File(attachment.storedPath).length() }.getOrDefault(0L))
+    }
+
+    val photo by produceState<PhotoLoad>(initialValue = PhotoLoad.Loading, key1 = attachment.storedPath, key2 = isImage) {
+        value = if (!isImage) PhotoLoad.Loading else withContext(Dispatchers.IO) {
+            val decoded = runCatching { decodeForPreview(attachment.storedPath, 1600) }.getOrNull()
+            if (decoded != null) PhotoLoad.Ready(decoded) else PhotoLoad.Failed
+        }
+    }
+    var scale by remember(attachment.storedPath) { mutableFloatStateOf(1f) }
+    var offset by remember(attachment.storedPath) { mutableStateOf(Offset.Zero) }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        val next = (scale * zoomChange).coerceIn(1f, 5f)
+        scale = next
+        offset = if (next <= 1.001f) Offset.Zero else {
+            val maxX = boxSize.width * (next - 1f) / 2f
+            val maxY = boxSize.height * (next - 1f) / 2f
+            Offset(
+                (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                (offset.y + panChange.y).coerceIn(-maxY, maxY)
+            )
+        }
+    }
+
+    val player = remember { VoicePlayer() }
+    var playing by remember(attachment.storedPath) { mutableStateOf(false) }
+    var actionError by remember(attachment.storedPath) { mutableStateOf<String?>(null) }
+    LaunchedEffect(playing) {
+        while (playing) {
+            delay(250)
+            if (!player.isPlaying) playing = false
+        }
+    }
+    DisposableEffect(Unit) { onDispose { player.release() } }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.94f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp)
+                    .padding(top = 22.dp, bottom = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            attachment.name,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val sub = buildList {
+                            add(kindLabel(attachment.kind))
+                            if (sizeText.isNotBlank()) add(Formatters.digits(sizeText, persianDigits))
+                        }.joinToString(" · ")
+                        Text(sub, color = Color.White.copy(alpha = 0.68f), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    GlassIconButton(onClick = onDismiss, tint = Color.White) {
+                        Icon(Icons.Filled.Close, contentDescription = "بستن پیش‌نمایش", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    if (isImage) {
+                        when (val state = photo) {
+                            is PhotoLoad.Ready -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(Color.Black)
+                                        .onSizeChanged { boxSize = it }
+                                        .pointerInput(attachment.storedPath) {
+                                            detectTapGestures(onDoubleTap = {
+                                                if (scale > 1.05f) {
+                                                    scale = 1f
+                                                    offset = Offset.Zero
+                                                } else {
+                                                    scale = 2.5f
+                                                }
+                                            })
+                                        }
+                                        .transformable(state = transformState, lockRotationOnZoomPan = true),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        bitmap = state.bitmap.asImageBitmap(),
+                                        contentDescription = attachment.name,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                                            scaleX = scale
+                                            scaleY = scale
+                                            translationX = offset.x
+                                            translationY = offset.y
+                                        }
+                                    )
+                                }
+                            }
+                            PhotoLoad.Loading -> CircularProgressIndicator(color = tokens.accent)
+                            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                IconBubble(icon = ZamanIcons.Sparkle, tint = tokens.accent, size = 84.dp, iconSize = 38.dp)
+                                Spacer(Modifier.height(14.dp))
+                                Text("این عکس باز نمی‌شود", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    if (File(attachment.storedPath).exists()) "شاید فایل آسیب دیده یا قالب آن پشتیبانی نمی‌شود." else "فایل این عکس روی حافظه پیدا نشد؛ شاید حذف شده باشد.",
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            IconBubble(
+                                icon = when {
+                                    isAudio -> Icons.Filled.PlayArrow
+                                    isVideo -> ZamanIcons.Cloud
+                                    else -> ZamanIcons.Paperclip
+                                },
+                                tint = tokens.accent,
+                                size = 92.dp,
+                                iconSize = 42.dp
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                when {
+                                    isAudio -> "پیام صوتی"
+                                    isVideo -> "ویدیو"
+                                    else -> "فایل پیوست"
+                                },
+                                color = Color.White.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                attachment.name,
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (playing) {
+                                Spacer(Modifier.height(12.dp))
+                                Text("در حال پخش…", color = tokens.accent, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                if (isImage && photo is PhotoLoad.Ready) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        if (scale > 1.05f) "بزرگ‌نمایی فعال است؛ با کشیدن جابه‌جا کن و برای برگشت دو بار بزن." else "برای بزرگ‌نمایی، دو انگشت را باز کن یا دو بار بزن.",
+                        color = Color.White.copy(alpha = 0.64f),
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (isAudio) {
+                        PreviewActionButton(
+                            text = if (playing) "توقف پخش" else "پخش ویس",
+                            icon = if (playing) Icons.Filled.Close else Icons.Filled.PlayArrow,
+                            primary = true,
+                            onClick = {
+                                actionError = null
+                                if (playing) {
+                                    player.release()
+                                    playing = false
+                                } else {
+                                    playing = player.play(attachment.storedPath)
+                                    if (!playing) actionError = "پخش این فایل صوتی ممکن نشد."
+                                }
+                            }
+                        )
+                    }
+                    PreviewActionButton(
+                        text = when {
+                            isImage -> "باز کردن در گالری"
+                            isVideo -> "پخش ویدیو"
+                            isAudio -> "پخش با برنامهٔ دیگر"
+                            else -> "باز کردن فایل"
+                        },
+                        icon = if (isImage) null else ZamanIcons.Cloud,
+                        primary = !isAudio,
+                        onClick = {
+                            actionError = openAttachmentExternally(context, attachment)
+                        }
+                    )
+                }
+                actionError?.let { msg ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        msg,
+                        color = Color(0xFFFF8A80),
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewActionButton(text: String, icon: ImageVector?, primary: Boolean, onClick: () -> Unit) {
+    val tokens = LocalGlassTokens.current
+    val shape = RoundedCornerShape(20.dp)
+    val bg = if (primary) Brush.horizontalGradient(listOf(tokens.accent, Color(0xFF5B8DEF))) else SolidColor(Color.White.copy(alpha = 0.14f))
+    Row(
+        modifier = Modifier.clip(shape).background(bg).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(text, color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -388,6 +733,7 @@ fun AttachmentsEditor(
 
     var message by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<Attachment?>(null) }
 
     val recorder = remember { VoiceRecorder() }
     val player = remember { VoicePlayer() }
@@ -402,9 +748,10 @@ fun AttachmentsEditor(
 
     fun addAttachment(attachment: Attachment) {
         val current = latestState
+        val next = current.attachments + attachment
         latestOnChange(
             current.copy(
-                attachments = current.attachments + attachment,
+                attachments = next,
                 sections = current.sections.copy(attachments = true)
             )
         )
@@ -422,18 +769,22 @@ fun AttachmentsEditor(
 
     fun startRecording() {
         message = null
-        recorder.start(attachmentsDir(context))
-            .onSuccess {
+        try {
+            val result = recorder.start(attachmentsDir(context))
+            result.onSuccess {
                 recording = true
                 recordingSince = SystemClock.elapsedRealtime()
                 elapsedSeconds = 0
-            }
-            .onFailure { message = "شروع ضبط صدا ممکن نشد. میکروفون در اختیار برنامه دیگری است؟" }
+            }.onFailure { message = "شروع ضبط صدا ممکن نشد. میکروفون در اختیار برنامه دیگری است؟" }
+        } catch (t: Throwable) {
+            message = "شروع ضبط صدا ممکن نشد. میکروفون در اختیار برنامه دیگری است؟"
+        }
     }
 
     fun stopRecording() {
-        recorder.stop()
-            .onSuccess { path ->
+        try {
+            val result = recorder.stop()
+            result.onSuccess { path ->
                 recording = false
                 if (path == null) {
                     message = "چیزی ضبط نشد."
@@ -449,11 +800,14 @@ fun AttachmentsEditor(
                         )
                     )
                 }
-            }
-            .onFailure {
+            }.onFailure {
                 recording = false
                 message = "ذخیره ضبط ممکن نشد؛ دوباره امتحان کن."
             }
+        } catch (t: Throwable) {
+            recording = false
+            message = "ذخیره ضبط ممکن نشد؛ دوباره امتحان کن."
+        }
     }
 
     fun startDictation() {
@@ -484,13 +838,15 @@ fun AttachmentsEditor(
         listening = false
     }
 
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    // OpenDocument با مجوز موقت خواندن URI کار می‌کند (برخلاف GetContent که در برخی گوشی‌ها
+    // پس از بازگشت از انتخابگر مجوز را قطع می‌کند و کپی فایل شکست می‌خورد).
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importUri(uri)
     }
-    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importUri(uri)
     }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importUri(uri)
     }
 
@@ -537,12 +893,19 @@ fun AttachmentsEditor(
             )
             Spacer(Modifier.height(8.dp))
         } else {
+            Text(
+                "برای دیدن یا باز کردن پیوست، روی آن بزن.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 state.attachments.forEach { attachment ->
                     AttachmentRow(
                         attachment = attachment,
                         persianDigits = persianDigits,
                         playing = playingPath == attachment.storedPath,
+                        onOpen = { preview = attachment },
                         onTogglePlay = {
                             val path = attachment.storedPath
                             if (playingPath == path) {
@@ -561,7 +924,13 @@ fun AttachmentsEditor(
                                 player.release()
                                 playingPath = null
                             }
-                            latestOnChange(latestState.copy(attachments = latestState.attachments - attachment))
+                            val current = latestState
+                            latestOnChange(
+                                current.copy(
+                                    attachments = current.attachments - attachment,
+                                    sections = current.sections.copy(attachments = (current.attachments - attachment).isNotEmpty())
+                                )
+                            )
                         }
                     )
                 }
@@ -570,9 +939,9 @@ fun AttachmentsEditor(
         }
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MediaPill("افزودن عکس", ZamanIcons.Sparkle, tokens.accent) { pickImage.launch("image/*") }
-            MediaPill("افزودن ویدیو", Icons.Filled.PlayArrow, tokens.accent) { pickVideo.launch("video/*") }
-            MediaPill("افزودن فایل", ZamanIcons.Paperclip, tokens.accent) { pickFile.launch("*/*") }
+            MediaPill("افزودن عکس", ZamanIcons.Sparkle, tokens.accent) { pickImage.launch(arrayOf("image/*")) }
+            MediaPill("افزودن ویدیو", Icons.Filled.PlayArrow, tokens.accent) { pickVideo.launch(arrayOf("video/*")) }
+            MediaPill("افزودن فایل", ZamanIcons.Paperclip, tokens.accent) { pickFile.launch(arrayOf("*/*")) }
 
             if (recording) {
                 MediaPill("توقف ضبط", Icons.Filled.Close, MaterialTheme.colorScheme.error) { stopRecording() }
@@ -637,6 +1006,10 @@ fun AttachmentsEditor(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+
+    preview?.let { attachment ->
+        AttachmentPreviewDialog(attachment = attachment, persianDigits = persianDigits, onDismiss = { preview = null })
+    }
 }
 
 @Composable
@@ -655,6 +1028,7 @@ private fun AttachmentRow(
     attachment: Attachment,
     persianDigits: Boolean,
     playing: Boolean,
+    onOpen: () -> Unit,
     onTogglePlay: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -663,13 +1037,15 @@ private fun AttachmentRow(
     val sizeText = remember(attachment.storedPath) {
         readableSize(runCatching { File(attachment.storedPath).length() }.getOrDefault(0L))
     }
-    GlassCard(cornerRadius = 16.dp, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+    GlassCard(onClick = onOpen, cornerRadius = 16.dp, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (attachment.kind == "image") {
-                val thumb = remember(attachment.storedPath) { decodeThumbnail(attachment.storedPath, 96) }
+                val thumb by produceState<Bitmap?>(initialValue = null, key1 = attachment.storedPath) {
+                    value = withContext(Dispatchers.IO) { decodeThumbnail(attachment.storedPath, 160) }
+                }
                 if (thumb != null) {
                     Image(
-                        bitmap = thumb.asImageBitmap(),
+                        bitmap = thumb!!.asImageBitmap(),
                         contentDescription = attachment.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))

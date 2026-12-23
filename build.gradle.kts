@@ -11,6 +11,10 @@ subprojects {
     configurations.configureEach {
         resolutionStrategy {
             force("androidx.profileinstaller:profileinstaller:1.4.0")
+            // کتابخانه biometric قدیمی، fragment 1.2.5 را می‌کشد؛ آن نسخه هر requestCode بالای ۶۵۵۳۵ را
+            // رد می‌کند و ActivityResult API مدرن همیشه کد بزرگ‌تر می‌سازد → همه پنجره‌های انتخاب فایل می‌شکستند.
+            force("androidx.fragment:fragment:1.8.5")
+            force("androidx.fragment:fragment-ktx:1.8.5")
         }
     }
 }

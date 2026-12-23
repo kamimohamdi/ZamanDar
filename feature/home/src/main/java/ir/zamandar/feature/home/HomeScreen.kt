@@ -385,6 +385,17 @@ fun EntryCard(
                         Spacer(Modifier.width(8.dp))
                         Icon(ZamanIcons.Clock, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
                     }
+                    if (entry.attachments.isNotEmpty()) {
+                        Spacer(Modifier.width(8.dp))
+                        Icon(ZamanIcons.Paperclip, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            Formatters.digits(entry.attachments.size.toString(), persianDigits),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tint,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     if (entry.category.isNotBlank()) {
                         Spacer(Modifier.width(8.dp))
                         TagChip(entry.category, tint = tint)

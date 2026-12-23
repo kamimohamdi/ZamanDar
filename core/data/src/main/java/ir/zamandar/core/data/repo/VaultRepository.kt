@@ -64,6 +64,15 @@ class VaultRepository(context: Context) {
         _items.value = list
     }
 
+    /** همهٔ اقلام گاوصندوق با رمزهای رمزگشایی‌شده (برای ساخت بستهٔ پشتیبان) */
+    suspend fun snapshot(): List<VaultItem> = withContext(Dispatchers.IO) {
+        val list = mutableListOf<VaultItem>()
+        db().rawQuery("SELECT * FROM vault_items ORDER BY favorite DESC, title COLLATE NOCASE ASC", null).use { c ->
+            while (c.moveToNext()) list += c.toItem()
+        }
+        list
+    }
+
     suspend fun save(item: VaultItem) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         // فهرست رسانه‌ها به JSON تبدیل و با همان کلید AES-GCM رمز می‌شود؛ فهرست خالی به رشته خالی می‌رود.
@@ -96,6 +105,102 @@ class VaultRepository(context: Context) {
         db().delete("vault_items", "id = ?", arrayOf(id))
         refresh()
     }
+
+    /**
+     * جایگزینی کامل اقلام گاوصندوق هنگام بازیابی پشتیبان.
+     * فایل‌های رسانهٔ اقلام تازه از قبل در پوشهٔ vault نوشته شده‌اند و مسیرشان در [VaultItem.media] است؛
+     * فایل‌های رسانهٔ اقلام قدیمی که دیگر ارجاعی ندارند پس از موفقیت پاک می‌شوند.
+     */
+    suspend fun replaceAll(list: List<VaultItem>) = withContext(Dispatchers.IO) {
+        val oldPaths = _items.value.flatMap { it.media }.map { it.storedPath }
+        val newPaths = list.flatMap { it.media }.map { it.storedPath }.toSet()
+        val d = db()
+        d.beginTransaction()
+        try {
+            d.delete("vault_items", null, null)
+            val now = System.currentTimeMillis()
+            for (item in list) {
+                val mediaEnc = runCatching {
+                    if (item.media.isEmpty()) "" else encrypt(json.encodeToString(ListSerializer(Attachment.serializer()), item.media))
+                }.getOrDefault("")
+                val values = ContentValues().apply {
+                    put("id", item.id); put("title", item.title); put("username", item.username)
+                    put("passwordEnc", encrypt(item.password)); put("url", item.url); put("notes", item.notes)
+                    put("category", item.category); put("favorite", if (item.favorite) 1 else 0)
+                    put("createdMillis", if (item.createdMillis == 0L) now else item.createdMillis); put("updatedMillis", now)
+                    put("mediaEnc", mediaEnc)
+                }
+                d.insertWithOnConflict("vault_items", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            d.setTransactionSuccessful()
+        } finally { d.endTransaction() }
+        oldPaths.filter { it !in newPaths }.forEach { deleteMediaFile(it) }
+        refresh()
+    }
+
+    /** ساخت مسیر تازه و یکتا برای فایل رسانه (هنگام بازیابی پشتیبان) */
+    fun newMediaFile(extension: String): File {
+        val ext = extension.lowercase().takeIf { it.length in 1..8 && it.all { ch -> ch.isLetterOrDigit() } } ?: "bin"
+        return File(mediaDir(), "v_" + java.util.UUID.randomUUID().toString().replace("-", "") + "." + ext)
+    }
+
+    /**
+     * کپی امن یک فایل انتخاب‌شده (عکس، ویدیو یا هر فایل دیگر) به حافظه خصوصی گاوصندوق.
+     * نام مقصد یکتا و مستقل از نام مبدأ است؛ نام اصلی فقط برای نمایش در فهرست رسانه می‌ماند.
+     * در صورت خطا (مثلاً قطع دسترسی به Uri یا پرشدن حافظه) null برمی‌گردد.
+     */
+    suspend fun importMedia(uri: android.net.Uri, displayName: String? = null, mimeFromPicker: String? = null, requestedKind: String? = null): Attachment? = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = appContext.contentResolver
+            val rawMime = (mimeFromPicker ?: runCatching { resolver.getType(uri) }.getOrNull()).orEmpty().ifBlank { "application/octet-stream" }
+            val ext = extensionFor(rawMime, displayName)
+            val target = File(mediaDir(), "v_" + java.util.UUID.randomUUID().toString().replace("-", "") + "." + ext)
+            val input = resolver.openInputStream(uri) ?: error("سازنده جریان خواندن فایل در دسترس نیست")
+            input.use { src -> target.outputStream().use { dst -> src.copyTo(dst, DEFAULT_BUFFER_SIZE) } }
+            val name = displayName?.takeIf { it.isNotBlank() } ?: queryDisplayName(resolver, uri) ?: ("پیوست." + ext)
+            val kind = kindOf(rawMime, ext)
+            // اگر کاربر از دکمه «عکس» انتخاب کرد ولی provider نوع را اعلام نکرد، از پسوند نتیجه بگیر
+            val finalKind = if (kind == "file" && requestedKind == "image" && ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")) "image" else kind
+            // نوع MIME را برای پخش/بازکردن بعدی هم اصلاح می‌کنیم تا FileProvider محتوای درست را اعلام کند
+            val mime = when {
+                rawMime != "application/octet-stream" -> rawMime
+                finalKind == "image" -> "image/" + if (ext == "jpg") "jpeg" else ext
+                finalKind == "video" -> "video/" + if (ext == "mov") "quicktime" else ext
+                else -> rawMime
+            }
+            Attachment(name = name, storedPath = target.absolutePath, mime = mime, kind = finalKind)
+        }.getOrNull()
+    }
+
+    private fun kindOf(mime: String, ext: String): String = when {
+        mime.lowercase().startsWith("image/") -> "image"
+        mime.lowercase().startsWith("video/") -> "video"
+        else -> when (ext.lowercase()) {
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif" -> "image"
+            "mp4", "mkv", "webm", "3gp", "mov", "avi", "m4v" -> "video"
+            else -> "file"
+        }
+    }
+
+    private fun extensionFor(mime: String, displayName: String?): String {
+        val fromName = displayName?.substringAfterLast('.', "")?.lowercase()?.takeIf { it.length in 1..8 && it.all { ch -> ch.isLetterOrDigit() } }
+        if (fromName != null) return fromName
+        return when (mime.lowercase()) {
+            "image/jpeg" -> "jpg"; "image/png" -> "png"; "image/webp" -> "webp"; "image/gif" -> "gif"; "image/heic" -> "heic"
+            "video/mp4" -> "mp4"; "video/webm" -> "webm"; "video/3gpp" -> "3gp"; "video/quicktime" -> "mov"; "video/x-matroska" -> "mkv"
+            "application/pdf" -> "pdf"; "text/plain" -> "txt"; "application/zip" -> "zip"
+            else -> "bin"
+        }
+    }
+
+    private fun queryDisplayName(resolver: android.content.ContentResolver, uri: android.net.Uri): String? = runCatching {
+        resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    /** حجم فایل رسانه روی دیسک (برای نمایش در فهرست) */
+    fun mediaSize(path: String): Long = runCatching { File(path).length() }.getOrDefault(0L)
 
     /** حذف امن یک فایل رسانه؛ فقط فایل‌های واقع در پوشه vault برنامه حذف می‌شوند. */
     private fun deleteMediaFile(path: String) {

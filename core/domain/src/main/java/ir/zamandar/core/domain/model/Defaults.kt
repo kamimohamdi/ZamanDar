@@ -9,6 +9,7 @@ object BuiltInTemplates {
     const val INCOME = "builtin-income"
     const val INCOME_SOURCES = "builtin-income-sources"
     const val CAR_SERVICE = "builtin-car-service"
+    const val LOANS = "builtin-loans"
 
     val all: List<Template> = listOf(
         Template(
@@ -59,6 +60,11 @@ object BuiltInTemplates {
                 FieldDef("shop", "تعمیرگاه / فروشنده", FieldType.TEXT),
                 FieldDef("nextKm", "سرویس بعدی (کیلومتر)", FieldType.NUMBER, unit = "کیلومتر")
             )
+        ),
+        Template(
+            id = LOANS, name = "وام‌ها", icon = "coins", colorHex = "#1E9BB8",
+            description = "مدیریت هوشمند وام‌ها، اقساط و یادآورهای پرداخت",
+            isBuiltIn = true, sortOrder = 4, kind = "loan", folder = "مالی"
         )
     )
     fun find(id: String?): Template? = all.firstOrNull { it.id == id }

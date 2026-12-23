@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -112,6 +113,7 @@ fun BackupScreen(
     val entries by vm.entries.collectAsStateWithLifecycleCompat()
     val templates by vm.templates.collectAsStateWithLifecycleCompat()
     val settings by vm.settings.collectAsStateWithLifecycleCompat()
+    val vaultItems by vm.vaultItems.collectAsStateWithLifecycleCompat()
     val persian = settings.showPersianDigits
 
     var password by remember { mutableStateOf("") }
@@ -214,23 +216,26 @@ fun BackupScreen(
         val readOnly = if (readWrite) true else runCatching {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }.isSuccess
-        vm.updateSettings { it.copy(autoBackupFolderUri = uri.toString()) }
-        when {
-            readWrite -> report("پوشه پشتیبان انتخاب شد: ${folderDisplayName(uri)}")
-            readOnly -> report("پوشه انتخاب شد (دسترسی نوشتن دائمی داده نشد): ${folderDisplayName(uri)}. اگر ذخیره در پوشه ناموفق بود، پوشه دیگری انتخاب کن.", true)
-            else -> report("پوشه انتخاب شد، اما دسترسی دائمی ثبت نشد. اگر ذخیره ناموفق بود، دوباره انتخابش کن.", true)
+        val writable = readWrite && runCatching {
+            android.provider.DocumentsContract.buildDocumentUriUsingTree(uri, android.provider.DocumentsContract.getTreeDocumentId(uri)).let { doc ->
+                context.contentResolver.query(doc, arrayOf(android.provider.DocumentsContract.Document.COLUMN_FLAGS), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) (c.getInt(0) and android.provider.DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE) != 0 else false
+                } ?: false
+            }
+        }.getOrDefault(readWrite)
+        if (writable) {
+            vm.updateSettings { it.copy(autoBackupFolderUri = uri.toString()) }
+            report("پوشه پشتیبان انتخاب شد: ${folderDisplayName(uri)}. حالا رمز را وارد کن و دکمه «ذخیره پشتیبان در پوشه انتخاب‌شده» را بزن.")
+        } else {
+            report("این پوشه اجازه ساخت فایل نمی‌دهد (یا فقط خواندنی است). پوشه دیگری مثل Documents یا Download را انتخاب کن.", true)
         }
     }
 
     /* --------------------------- ساخت فایل‌ها (IO) --------------------------- */
 
     fun buildBackup(): File {
-        val payload = BackupPayload(
-            exportedAtMillis = System.currentTimeMillis(),
-            entries = entries,
-            templates = templates,
-            settings = settings
-        )
+        val vault = kotlinx.coroutines.runBlocking { vm.vaultSnapshot() }
+        val payload = ir.zamandar.app.backup.ZamanBackup.buildPayload(context, entries, templates, settings, vault)
         val plain = prettyJson.encodeToString(BackupPayload.serializer(), payload)
         val cipher = BackupCrypto.encrypt(plain, password.toCharArray())
         val file = File(exportDir(context), "ZamanDar-backup-${stamp()}.zdb")
@@ -262,7 +267,7 @@ fun BackupScreen(
                 append("<p><i>${escapeHtml(date)}${if (e.category.isNotBlank()) " — ${escapeHtml(e.category)}" else ""}</i></p>")
                 if (e.shortText.isNotBlank()) append("<p>${escapeHtml(e.shortText)}</p>")
                 e.amount?.let { amount -> append("<p><b>${escapeHtml(Formatters.formatMoney(amount, e.unit, false))}</b></p>") }
-                if (e.richText.isNotBlank()) append(e.richText)
+                if (e.richText.isNotBlank()) append("<p>${escapeHtml(e.richText).replace("\n", "<br/>")}</p>")
                 if (e.checklist.isNotEmpty()) append("<p>" + e.checklist.joinToString("<br/>") { (if (it.done) "☑ " else "☐ ") + escapeHtml(it.text) } + "</p>")
                 if (e.tags.isNotEmpty()) append("<p>${escapeHtml(e.tags.joinToString(" ") { "#$it" })}</p>")
                 append("<p>— — —</p>")
@@ -298,8 +303,9 @@ fun BackupScreen(
                         note("$label ساخته شد؛ محل ذخیره را انتخاب کن.")
                         startCreateDocument(file, mime, label)
                     } else {
-                        report("$label ساخته شد: ${file.name}")
-                        shareFile(context, file, mime)
+                        val shared = shareFile(context, file, mime)
+                        if (shared.isSuccess) report("$label آماده اشتراک‌گذاری است: ${file.name}")
+                        else report("اشتراک‌گذاری $label ناموفق بود: ${shared.exceptionOrNull()?.message ?: "برنامه‌ای برای دریافت فایل پیدا نشد"}", true)
                     }
                 }
                 .onFailure { t ->
@@ -327,12 +333,8 @@ fun BackupScreen(
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val payload = BackupPayload(
-                        exportedAtMillis = System.currentTimeMillis(),
-                        entries = entries,
-                        templates = templates,
-                        settings = settings
-                    )
+                    val vault = vm.vaultSnapshot()
+                    val payload = ir.zamandar.app.backup.ZamanBackup.buildPayload(context, entries, templates, settings, vault)
                     val plain = prettyJson.encodeToString(BackupPayload.serializer(), payload)
                     val cipher = BackupCrypto.encrypt(plain, password.toCharArray())
                     val name = "ZamanDar-backup-${stamp()}.zdb"
@@ -344,9 +346,7 @@ fun BackupScreen(
                     val target = DocumentsContract.createDocument(resolver, parent, MIME_BACKUP, name)
                         ?: error("ساخت فایل در پوشه ممکن نشد")
                     try {
-                        resolver.openOutputStream(target, "wt")?.use { out ->
-                            out.write(cipher.toByteArray(Charsets.UTF_8))
-                        } ?: error("نوشتن فایل ممکن نشد")
+                        writeBytesToDocument(resolver, target, cipher.toByteArray(Charsets.UTF_8))
                     } catch (t: Throwable) {
                         runCatching { DocumentsContract.deleteDocument(resolver, target) }
                         throw t
@@ -381,20 +381,27 @@ fun BackupScreen(
 
         if (mode == BackupMode.Backup) {
             item("stats") {
+                // چیدمان ستونی صریح: هدر بالا، توضیح زیرش، برچسب‌های آماری در یک ردیف مستقل پایین‌تر
+                // (قبلاً FlowRow بدون عرض مشخص کنار عنوان می‌نشست و روی متن هدر می‌افتاد).
                 GlassCard(cornerRadius = 22.dp, contentPadding = PaddingValues(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconBubble(icon = ZamanIcons.Shield, tint = tokens.accent, size = 42.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("پشتیبان رمزنگاری‌شده ZDB1", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Text("AES-256-GCM با کلید مشتق‌شده از رمز تو (PBKDF2). رمز را گم نکنی، فایل باز نمی‌شود.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            IconBubble(icon = ZamanIcons.Shield, tint = tokens.accent, size = 42.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("پشتیبان رمزنگاری‌شده ZDB1", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
+                                Text("AES-256-GCM با کلید مشتق‌شده از رمز تو (PBKDF2). رمز را گم نکنی، فایل باز نمی‌شود.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TagChip("${Formatters.digits(entries.size.toString(), persian)} زمان‌دار", tint = tokens.accent)
-                        TagChip("${Formatters.digits(templates.size.toString(), persian)} دفتر", tint = tokens.accent)
-                        TagChip("تنظیمات برنامه", tint = tokens.accent)
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TagChip("${Formatters.digits(entries.size.toString(), persian)} زمان‌دار", tint = tokens.accent)
+                            TagChip("${Formatters.digits(templates.size.toString(), persian)} دفتر", tint = tokens.accent)
+                            TagChip("${Formatters.digits(entries.sumOf { it.attachments.size }.toString(), persian)} پیوست/رسانه", tint = tokens.accent)
+                            TagChip("${Formatters.digits(vaultItems.size.toString(), persian)} مورد گاوصندوق", tint = tokens.accent)
+                            TagChip("تنظیمات برنامه", tint = tokens.accent)
+                        }
                     }
                 }
             }
@@ -491,21 +498,25 @@ fun BackupScreen(
                             Text("اشتراک‌گذاری پشتیبان (ارسال به برنامه‌ها)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GlassPill(modifier = Modifier.weight(1f), tint = tokens.accent, onClick = {
-                            if (busy) return@GlassPill
-                            openBackup.launch(arrayOf("*/*"))
-                        }) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                Icon(ZamanIcons.Upload, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("انتخاب فایل پشتیبان", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                            }
+                    // «انتخاب فایل پشتیبان» همیشه تمام‌عرض می‌ماند تا متنش با دکمه کنارش له نشود.
+                    GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = {
+                        if (busy) return@GlassPill
+                        openBackup.launch(arrayOf("*/*"))
+                    }) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Icon(ZamanIcons.Upload, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("انتخاب فایل پشتیبان", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                         }
-                        if (lastFile != null) {
-                            GlassPill(tint = tokens.accent, onClick = { lastFile?.let { shareFile(context, it, MIME_BACKUP) } }) {
-                                Text("اشتراک دوباره", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    if (lastFile != null) {
+                        GlassPill(modifier = Modifier.fillMaxWidth(), tint = tokens.accent, onClick = {
+                            lastFile?.let { f ->
+                                val r = shareFile(context, f, MIME_BACKUP)
+                                report(if (r.isSuccess) "پنجره اشتراک‌گذاری باز شد." else "اشتراک‌گذاری ناموفق بود: ${r.exceptionOrNull()?.message ?: "خطا"}", r.isFailure)
                             }
+                        }) {
+                            Text("اشتراک دوباره فایل ساخته‌شده", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     if (folderUri != null) {
@@ -526,7 +537,7 @@ fun BackupScreen(
                 GlassCard(cornerRadius = 22.dp, contentPadding = PaddingValues(14.dp)) {
                     Column(Modifier.fillMaxWidth()) {
                         Text("بازیابی از فایل پشتیبان", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        Text("فایل .zdb را انتخاب کن، رمز پشتیبان را بنویس و بازیابی را بزن. زمان‌دارها و دفترهای فعلی با محتوای پشتیبان جایگزین می‌شوند.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("فایل .zdb را انتخاب کن، رمز پشتیبان را بنویس و بازیابی را بزن. زمان‌دارها، دفترها، عکس‌ها/پیوست‌ها و گاوصندوق فعلی با محتوای پشتیبان جایگزین می‌شوند.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(8.dp))
                         pendingRestore?.let { (name, _) ->
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
@@ -548,17 +559,37 @@ fun BackupScreen(
                                 val result = runCatching {
                                     withContext(Dispatchers.Default) {
                                         val plain = BackupCrypto.decrypt(pending.second, password.toCharArray())
-                                        val payload = prettyJson.decodeFromString(BackupPayload.serializer(), plain)
-                                        Triple(payload, payload.entries, payload.templates)
+                                        prettyJson.decodeFromString(BackupPayload.serializer(), plain)
                                     }
                                 }
-                                result.onSuccess { (payload, restoredEntries, restoredTemplates) ->
-                                    vm.replaceEntries(restoredEntries)
-                                    vm.replaceTemplates(restoredTemplates)
-                                    if (payload.settings.firstRunCompleted) vm.updateSettings { payload.settings }
-                                    pendingRestore = null
-                                    report("بازیابی کامل شد: ${Formatters.digits(restoredEntries.size.toString(), persian)} زمان‌دار و ${Formatters.digits(restoredTemplates.size.toString(), persian)} دفتر برگشتند.")
+                                result.onSuccess { payload ->
+                                    val applied = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            // اول فایل‌های پیوست/رسانه در حافظهٔ خصوصی نوشته می‌شوند؛ اگر این مرحله شکست بخورد هیچ داده‌ای عوض نمی‌شود
+                                            val restored = ir.zamandar.app.backup.ZamanBackup.restoreFiles(context, payload, vm.vaultRepo)
+                                            vm.replaceEntries(restored.entries)
+                                            vm.replaceTemplates(payload.templates)
+                                            // نسخه‌های قدیمی پشتیبان (پیش از فرمت ۲) گاوصندوق را همراه نداشتند؛
+                                            // بازیابی آن‌ها نباید گاوصندوق فعلی را پاک کند.
+                                            if (payload.formatVersion >= 2) {
+                                                val vaultOk = vm.replaceVault(restored.vaultItems)
+                                                if (!vaultOk) error("ذخیرهٔ گاوصندوق ناموفق بود")
+                                            }
+                                            if (payload.settings.firstRunCompleted) vm.updateSettings { payload.settings }
+                                            restored
+                                        }
+                                    }
+                                    busy = false
+                                    applied.onSuccess { restored ->
+                                        pendingRestore = null
+                                        val attached = restored.attachmentCount
+                                        val vmCount = restored.vaultMediaCount
+                                        report("بازیابی کامل شد: ${Formatters.digits(payload.entries.size.toString(), persian)} زمان‌دار، ${Formatters.digits(payload.templates.size.toString(), persian)} دفتر، ${Formatters.digits(payload.vaultItems.size.toString(), persian)} مورد گاوصندوق و ${Formatters.digits(attached.toString(), persian)} عکس/پیوست برگشتند." + if (vmCount > 0) " ${Formatters.digits(vmCount.toString(), persian)} رسانهٔ گاوصندوق هم بازیابی شد." else "")
+                                    }.onFailure {
+                                        report("بازیابی ناموفق بود: ${it.message ?: "خطای ناشناخته"}", true)
+                                    }
                                 }.onFailure {
+                                    busy = false
                                     report("بازیابی ناموفق بود. رمز را بررسی کن و مطمئن شو فایل پشتیبان دست‌کاری نشده است.", true)
                                 }
                             }
@@ -597,7 +628,7 @@ fun BackupScreen(
                         icon = ZamanIcons.Table,
                         title = "خروجی Excel (.xlsx)",
                         subtitle = "فهرست همه زمان‌دارها + شیت جدا برای هر دفتر — ذخیره در گوشی یا حافظه ابری",
-                        tint = Color(0xFF1E8E5A),
+                        tint = tokens.accent,
                         enabled = !busy,
                         onSave = { exportFile("فایل اکسل", MIME_XLSX, true) { buildXlsx() } },
                         onShare = { exportFile("فایل اکسل", MIME_XLSX, false) { buildXlsx() } }
@@ -606,7 +637,7 @@ fun BackupScreen(
                         icon = ZamanIcons.Notebook,
                         title = "خروجی Word (.docx)",
                         subtitle = "هر زمان‌دار یک سند راست‌به‌چپ با عنوان، تاریخ و متن — ذخیره در گوشی یا حافظه ابری",
-                        tint = Color(0xFF2B579A),
+                        tint = tokens.accent,
                         enabled = !busy,
                         onSave = { exportFile("فایل ورد", MIME_DOCX, true) { buildDocx() } },
                         onShare = { exportFile("فایل ورد", MIME_DOCX, false) { buildDocx() } }
@@ -615,7 +646,7 @@ fun BackupScreen(
                         icon = ZamanIcons.Download,
                         title = "خروجی CSV",
                         subtitle = "سازگار با اکسل و گوگل‌شیتس، با کدگذاری UTF-8 و BOM — ذخیره در گوشی یا حافظه ابری",
-                        tint = Color(0xFFE0A128),
+                        tint = tokens.accent,
                         enabled = !busy,
                         onSave = { exportFile("فایل CSV", MIME_CSV, true) { buildCsv() } },
                         onShare = { exportFile("فایل CSV", MIME_CSV, false) { buildCsv() } }
@@ -738,14 +769,46 @@ private fun exportDir(context: Context): File {
 
 private fun stamp(): String = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 
+/**
+ * باز کردن خروجی نوشتن برای یک سند SAF.
+ * بعضی providerها (از جمله Files اندروید ۱۳) حالت «wt» را نمی‌پذیرند و بعضی دیگر فقط «rwt» را قبول دارند؛
+ * حالت‌ها به ترتیب امتحان می‌شوند تا نوشتن روی حافظه گوشی، کارت حافظه و حافظه ابری تا حد امکان کار کند.
+ */
+private fun openWriteStream(resolver: android.content.ContentResolver, uri: Uri): java.io.OutputStream {
+    var lastError: Throwable? = null
+    for (mode in listOf("rwt", "wt", "w")) {
+        try {
+            val s = resolver.openOutputStream(uri, mode)
+            if (s != null) return s
+        } catch (t: Throwable) {
+            lastError = t
+        }
+    }
+    // آخرین تلاش بدون حالت صریح
+    try {
+        val s = resolver.openOutputStream(uri)
+        if (s != null) return s
+    } catch (t: Throwable) {
+        lastError = t
+    }
+    throw (lastError ?: error("نوشتن فایل ممکن نشد"))
+}
+
+private fun writeBytesToDocument(resolver: android.content.ContentResolver, uri: Uri, bytes: ByteArray) {
+    val out = openWriteStream(resolver, uri) ?: error("نوشتن فایل ممکن نشد")
+    out.use { target ->
+        target.write(bytes)
+        runCatching { target.flush() }
+    }
+}
+
 /** نوشتن یک فایل موقت داخل مقصد انتخاب‌شده کاربر (SAF). */
 private fun writeFileToUri(context: Context, file: File, uri: Uri) {
     val resolver = context.contentResolver
-    val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull()
-        ?: resolver.openOutputStream(uri, "w")
-        ?: error("نوشتن فایل ممکن نشد")
+    val out = openWriteStream(resolver, uri)
     out.use { target ->
         file.inputStream().use { source -> source.copyTo(target) }
+        runCatching { target.flush() }
     }
 }
 
@@ -777,17 +840,16 @@ private fun folderDisplayName(uri: Uri): String {
     return "پوشه انتخاب‌شده"
 }
 
-private fun shareFile(context: Context, file: File, mime: String) {
-    runCatching {
-        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, file.name)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(Intent.createChooser(send, "اشتراک یا ذخیره فایل").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+private fun shareFile(context: Context, file: File, mime: String): Result<Unit> = runCatching {
+    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, file.name)
+        clipData = android.content.ClipData.newUri(context.contentResolver, file.name, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+    context.startActivity(Intent.createChooser(send, "اشتراک یا ذخیره فایل").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 @Composable

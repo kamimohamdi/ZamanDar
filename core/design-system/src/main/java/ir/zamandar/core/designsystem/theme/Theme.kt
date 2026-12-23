@@ -89,13 +89,51 @@ fun darkScheme(accent: Color) = darkColorScheme(
 
 /** رنگ‌های گرادیان پس‌زمینه زنده (متناسب با سبک انتخابی کاربر) */
 fun backgroundGradient(style: Int, dark: Boolean): List<Color> = when (style) {
-    1 -> if (dark) listOf(Color(0xFF1A0F1F), Color(0xFF3A1C2E), Color(0xFF231433)) else listOf(Color(0xFFFFE8D9), Color(0xFFF9D5E5), Color(0xFFE8D9FF))
-    2 -> if (dark) listOf(Color(0xFF071A24), Color(0xFF0C3140), Color(0xFF102A4A)) else listOf(Color(0xFFD8F1F8), Color(0xFFCBEDEA), Color(0xFFDCE4FF))
-    3 -> if (dark) listOf(Color(0xFF0A1F19), Color(0xFF12362B), Color(0xFF102A3A)) else listOf(Color(0xFFDDF5E8), Color(0xFFCDEEDD), Color(0xFFDDF1F5))
+    1 -> if (dark) listOf(Color(0xFF1A0F1F), Color(0xFF311A38), Color(0xFF231433)) else listOf(Color(0xFFFBEFFF), Color(0xFFF3DDF5), Color(0xFFE8D9FF))
+    2 -> if (dark) listOf(Color(0xFF0B1024), Color(0xFF18204A), Color(0xFF1E1840)) else listOf(Color(0xFFE9EDFF), Color(0xFFDDE3FF), Color(0xFFECE4FF))
+    3 -> if (dark) listOf(Color(0xFF120F24), Color(0xFF2A1F4A), Color(0xFF1C1A44)) else listOf(Color(0xFFF1E9FF), Color(0xFFE4D8FF), Color(0xFFE4E6FF))
     else -> if (dark) listOf(Color(0xFF0D0D1C), Color(0xFF1B1740), Color(0xFF0F1E36)) else listOf(Color(0xFFF3EDFF), Color(0xFFE7E0FF), Color(0xFFD9ECFF))
 }
 
-/** رنگ نقطه‌های رنگی تقویم و نشان‌ها */
+/**
+ * پالت رنگ اصلی هماهنگ با هویت بنفش زمان‌دار: فقط طیف بنفش، نیلی و ارغوانی.
+ * رنگ‌های تند سبز/نارنجی/قرمز/آبی دیگر به‌عنوان رنگ اصلی انتخاب نمی‌شوند تا کل برنامه یکدست بماند.
+ */
+val ZamanPalette: List<Long> = listOf(
+    0xFF6C5CE7, // بنفش زمان‌دار (پیش‌فرض)
+    0xFF7C5CE6, // بنفش روشن
+    0xFF6558D9, // نیلی بنفش
+    0xFF5B63D6, // آبی-بنفش ملایم
+    0xFF7561C9, // بنفش دودی
+    0xFF8A63D2, // ارغوانی
+    0xFF9B5FC9, // یاسی
+    0xFF5966B8  // لاجوردی ملایم
+)
+
+/**
+ * اگر کاربر قبلاً رنگ ناهماهنگی را در نسخه‌های قدیمی ذخیره کرده باشد، به نزدیک‌ترین رنگ پالت
+ * هماهنگ نگاشت می‌شود (نارنجی/سبز/قرمز دیگر ظاهر برنامه را عوض نمی‌کنند).
+ */
+fun harmonizedAccent(argb: Long): Long {
+    val rgb = argb and 0xFFFFFFL
+    val exact = ZamanPalette.firstOrNull { (it and 0xFFFFFFL) == rgb }
+    if (exact != null) return exact
+    val r = ((rgb shr 16) and 0xFF).toDouble()
+    val g = ((rgb shr 8) and 0xFF).toDouble()
+    val b = (rgb and 0xFF).toDouble()
+    var best = ZamanPalette.first()
+    var bestDist = Double.MAX_VALUE
+    for (cand in ZamanPalette) {
+        val cr = ((cand shr 16) and 0xFF).toDouble()
+        val cg = ((cand shr 8) and 0xFF).toDouble()
+        val cb = (cand and 0xFF).toDouble()
+        val d = (r - cr) * (r - cr) + (g - cg) * (g - cg) + (b - cb) * (b - cb)
+        if (d < bestDist) { bestDist = d; best = cand }
+    }
+    return best
+}
+
+/** رنگ نقطه‌های رنگی تقویم و نشان‌ها (فقط برای نشان‌گذاری؛ رنگ اصلی از ZamanPalette انتخاب می‌شود) */
 val AccentPalette = listOf(
     Color(0xFF6C5CE7), Color(0xFF2F80ED), Color(0xFF2E9D6A), Color(0xFFE0715A),
     Color(0xFFE0A128), Color(0xFFD6538A), Color(0xFF1E9BB8), Color(0xFF8A63D2)
@@ -169,7 +207,7 @@ fun ZamanDarTheme(
     reduceMotion: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val accent = Color(accentArgb)
+    val accent = Color(harmonizedAccent(accentArgb))
     val scheme = if (darkTheme) darkScheme(accent) else lightScheme(accent)
     val typography = remember(fontFamily, fontScale) {
         val base = ZamanTypography.withFamily(fontFamily)

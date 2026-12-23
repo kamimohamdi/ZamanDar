@@ -7,6 +7,7 @@ import android.content.Intent
 import android.util.Log
 import ir.zamandar.app.notifications.ReminderNotifier
 import ir.zamandar.core.data.repo.EntryRepository
+import ir.zamandar.core.data.repo.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,9 +25,12 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 ReminderNotifier.ensureChannel(appContext)
+                val settings = runCatching { SettingsRepository(appContext).load() }.getOrDefault(ReminderNotifier.fallbackSettings(appContext))
                 val repo = EntryRepository(appContext)
                 repo.refresh()
                 ReminderNotifier.resync(appContext, repo.entries.value)
+                ReminderNotifier.showPersistentToday(appContext, repo.entries.value, settings = settings, dark = ReminderNotifier.isDarkTheme(appContext, settings))
+                ReminderNotifier.scheduleTodayRefresh(appContext)
             } catch (t: Throwable) {
                 Log.w(TAG, "زمان‌بندی مجدد یادآورها ناموفق بود", t)
             } finally {

@@ -55,7 +55,11 @@ data class Template(
     val description: String = "",
     val fields: List<FieldDef> = emptyList(),
     val isBuiltIn: Boolean = false,
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    /** نوع سند: "ledger" دفتر دلخواه، "loan" سند وام هوشمند */
+    val kind: String = "ledger",
+    /** نام پوشه/دسته‌بندی سند؛ خالی یعنی بدون پوشه */
+    val folder: String = ""
 )
 
 /* ------------------------------ زمان‌دار ------------------------------ */
@@ -203,8 +207,40 @@ data class AppSettings(
     val firstRunCompleted: Boolean = false,
     val autoBackup: Boolean = false,
     val autoBackupFolderUri: String = "",
-    val driveBackupEnabled: Boolean = false
+    val driveBackupEnabled: Boolean = false,
+    /* ---------- شخصی‌سازی اعلان‌ها (همه با پیش‌فرض سازگار با نسخه‌های قبل) ---------- */
+    /** نمایش اعلان دائمی «امروز» در نوار اعلان‌ها */
+    val todayEnabled: Boolean = true,
+    /** میزان جزئیات اعلان دائمی امروز */
+    val todayStyle: TodayStyle = TodayStyle.FULL,
+    val todayShowGregorian: Boolean = true,
+    val todayShowOccasions: Boolean = true,
+    val todayShowReminders: Boolean = true,
+    /** نمایش نشان دایره‌ای تاریخ روز در نوار وضعیت کنار ساعت */
+    val todayStatusDate: Boolean = true,
+    /** صدای اعلان یادآور */
+    val reminderSound: Boolean = true,
+    /** لرزش اعلان یادآور */
+    val reminderVibration: Boolean = true,
+    /** نمایش اعلان یادآور به‌صورت بنر/peek در بالای صفحه */
+    val reminderHeadsUp: Boolean = true,
+    /** نمایش اعلان یادآور روی صفحه قفل */
+    val reminderLockScreen: Boolean = true,
+    /** نمایش عنوان یادآور در اعلان؛ اگر خاموش باشد متن خصوصی نمایش داده می‌شود */
+    val reminderShowPreview: Boolean = true,
+    /** مدت تعویق یادآور (دقیقه) */
+    val snoozeMinutes: Int = 10,
+    /** نام شهر انتخاب‌شده برای محاسبهٔ اوقات شرعی (خالی = تهران) */
+    val prayerCity: String = ""
 )
+
+/** سبک نمایش اعلان دائمی امروز */
+@Serializable
+enum class TodayStyle(val title: String, val titleEn: String) {
+    FULL("کامل (تاریخ، مناسبت و یادآورها)", "Full (date, occasions & reminders)"),
+    COMPACT("خلاصه (تاریخ و مناسبت‌ها)", "Compact (date & occasions)"),
+    DATE_ONLY("فقط تاریخ", "Date only")
+}
 
 /* ------------------------------ یادآور / اعلان ------------------------------ */
 
@@ -218,6 +254,18 @@ data class ReminderEvent(
 
 /* ------------------------------ پشتیبان ------------------------------ */
 
+/**
+ * یک فایل دودویی (عکس/ویدیو/سند پیوست یا رسانهٔ گاوصندوق) داخل بستهٔ پشتیبان.
+ * [originalPath] مسیر ذخیره‌شده در دادهٔ اصلی است تا هنگام بازیابی پیوست‌ها به فایل تازه وصل شوند.
+ */
+@Serializable
+data class BackupFile(
+    val originalPath: String,
+    val name: String = "",
+    val mime: String = "",
+    val dataBase64: String = ""
+)
+
 @Serializable
 data class BackupPayload(
     val formatVersion: Int = 1,
@@ -225,5 +273,11 @@ data class BackupPayload(
     val entries: List<Entry> = emptyList(),
     val templates: List<Template> = emptyList(),
     val settings: AppSettings = AppSettings(),
-    val vaultItemsEncrypted: String = "" // گاوصندوق هرگز بدون رمز اصلی داخل پشتیبان نمی‌رود
+    val vaultItemsEncrypted: String = "", // برای سازگاری با نسخه‌های قبلی؛ اقلام گاوصندوق در [vaultItems] هستند
+    /** فایل‌های پیوست زمان‌دارها؛ کل بسته با رمز کاربر (AES-GCM) رمزنگاری می‌شود */
+    val attachmentFiles: List<BackupFile> = emptyList(),
+    /** اقلام گاوصندوق (شامل رمزها) که همراه کل بسته با رمز پشتیبان رمزنگاری می‌شوند */
+    val vaultItems: List<VaultItem> = emptyList(),
+    /** فایل‌های رسانهٔ گاوصندوق */
+    val vaultFiles: List<BackupFile> = emptyList()
 )

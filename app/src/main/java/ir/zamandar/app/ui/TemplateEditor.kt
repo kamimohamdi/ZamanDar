@@ -84,11 +84,17 @@ fun TemplateEditorScreen(
     var description by remember { mutableStateOf(initial?.description.orEmpty()) }
     var icon by remember { mutableStateOf(initial?.icon ?: "notebook") }
     var colorHex by remember { mutableStateOf(initial?.colorHex ?: Palette.colors[0]) }
+    var kind by remember { mutableStateOf(initial?.kind ?: "ledger") }
+    var folder by remember { mutableStateOf(initial?.folder.orEmpty()) }
+    var newFolder by remember { mutableStateOf("") }
+    var showNewFolder by remember { mutableStateOf(false) }
+    val isLoan = kind == "loan"
+    val knownFolders = listOf("مالی", "شخصی", "کاری", "خانه", "سلامت", "تحصیلی", "سفر")
     val fields = remember { mutableStateListOf<FieldDef>().apply { (initial?.fields ?: defaultFields()).forEach { add(it) } } }
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 40.dp)) {
-        PageHeader(title = if (existing) "ویرایش دفتر" else "ساخت دفتر جدید", subtitle = "دفترت را با فیلدهای دلخواهت بساز", onBack = onBack)
+        PageHeader(title = if (existing) "ویرایش سند" else "ساخت سند جدید", subtitle = "نوع سند، پوشه و فیلدهایش را خودت انتخاب کن", onBack = onBack)
         Spacer(Modifier.height(4.dp))
 
         // پیش‌نمایش
@@ -97,19 +103,57 @@ fun TemplateEditorScreen(
                 IconBubble(icon = ZamanIcons.forName(icon), tint = Color(EntryFormat.parseColor(colorHex)), size = 46.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(name.ifBlank { "نام دفتر" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    Text(description.ifBlank { "این دفتر هنوز توضیحی ندارد" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(name.ifBlank { if (isLoan) "نام سند وام" else "نام دفتر" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Text(description.ifBlank { if (isLoan) "اقساط و یادآورهای وام را هوشمند مدیریت کن" else "این سند هنوز توضیحی ندارد" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (folder.isBlank()) "بدون پوشه" else "پوشه: $folder", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text("${fields.size} فیلد", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (isLoan) "وام هوشمند" else "${fields.size} فیلد", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.height(10.dp))
 
-        Label("نام دفتر")
-        EditorField(name, { name = it; error = null }, "مثلاً خریدهای منزل یا سفر شمال")
+        Label("نوع سند")
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassPill(selected = !isLoan, tint = tokens.accent, onClick = { kind = "ledger" }) {
+                Text("دفتر / سند دلخواه", style = MaterialTheme.typography.labelMedium, color = if (!isLoan) Color.White else MaterialTheme.colorScheme.onSurface)
+            }
+            GlassPill(selected = isLoan, tint = tokens.accent, onClick = { kind = "loan" }) {
+                Text("سند وام هوشمند", style = MaterialTheme.typography.labelMedium, color = if (isLoan) Color.White else MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        if (isLoan) {
+            Spacer(Modifier.height(6.dp))
+            Text("سند وام هوشمند: با ثبت وام، همه اقساط با تاریخ شمسی ساخته می‌شوند و می‌توانی هر قسط را پرداخت کنی یا برایش یادآور بگذاری.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(10.dp))
+        Label("نام سند")
+        EditorField(name, { name = it; error = null }, if (isLoan) "مثلاً وام مسکن من" else "مثلاً خریدهای منزل یا سفر شمال")
         Spacer(Modifier.height(8.dp))
         Label("توضیح (اختیاری)")
-        EditorField(description, { description = it }, "این دفتر برای چه چیزهایی است؟")
+        EditorField(description, { description = it }, "این سند برای چه چیزهایی است؟")
+        Spacer(Modifier.height(10.dp))
+        Label("پوشه (دسته‌بندی اسناد)")
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            GlassPill(selected = folder.isBlank(), tint = tokens.accent, onClick = { folder = ""; showNewFolder = false }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                Text("بدون پوشه", style = MaterialTheme.typography.labelSmall, color = if (folder.isBlank()) Color.White else MaterialTheme.colorScheme.onSurface)
+            }
+            (knownFolders + listOf("مثلاً سلامت", "بیمه")).distinct().forEach { f ->
+                val selected = folder == f
+                GlassPill(selected = selected, tint = tokens.accent, onClick = { folder = f; showNewFolder = false }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text(f, style = MaterialTheme.typography.labelSmall, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
+                }
+            }
+            GlassPill(selected = showNewFolder, tint = tokens.accent, onClick = { showNewFolder = !showNewFolder }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                Text("+ پوشه جدید", style = MaterialTheme.typography.labelSmall, color = if (showNewFolder) Color.White else MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        if (showNewFolder) {
+            Spacer(Modifier.height(6.dp))
+            EditorField(newFolder, { newFolder = it; folder = it }, "نام پوشه جدید، مثلاً «اقساط»")
+        } else if (folder.isNotBlank() && folder !in knownFolders) {
+            Spacer(Modifier.height(4.dp))
+            Text("پوشه فعلی: $folder", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Spacer(Modifier.height(10.dp))
         Label("رنگ")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -134,6 +178,25 @@ fun TemplateEditorScreen(
         }
         Spacer(Modifier.height(14.dp))
 
+        if (isLoan) {
+            GlassCard(cornerRadius = 20.dp) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text("سند وام هوشمند چه چیزهایی دارد؟", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(6.dp))
+                    listOf(
+                        "ثبت وام با نام، وام‌دهنده، دسته، مبلغ کل، مبلغ قسط، تعداد اقساط و تاریخ اولین قسط",
+                        "ساخت خودکار جدول اقساط با تاریخ شمسی و یادآور پرداخت هر قسط",
+                        "ثبت پرداخت قسط بعدی، علامت‌زدن هر قسط و مشاهده باقی‌مانده بدهی",
+                        "فیلتر وام‌ها بر اساس دسته (مسکن، خودرو، قرض‌الحسنه و ...)"
+                    ).forEach { line ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
+                            Text("•", color = tokens.accent, modifier = Modifier.width(14.dp))
+                            Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        } else {
         // فیلدها
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -156,34 +219,38 @@ fun TemplateEditorScreen(
                 onRemove = { fields.removeAt(index) }
             )
         }
+        }
         Spacer(Modifier.height(16.dp))
         error?.let {
             Text(it, color = Color(0xFFD9534F), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 8.dp))
         }
         GradientButton(
-            text = if (existing) "ذخیره تغییرات" else "ساخت دفتر",
+            text = when { isLoan && !existing -> "ساخت سند وام هوشمند"; existing -> "ذخیره تغییرات"; else -> "ساخت سند" },
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 val cleanName = name.trim()
-                val cleanFields = fields.mapIndexedNotNull { i, f ->
+                val cleanFields = if (isLoan) emptyList() else fields.mapIndexedNotNull { i, f ->
                     val label = f.label.trim()
                     if (label.isEmpty()) null else f.copy(label = label, id = f.id.ifBlank { "f_$i" })
                 }
+                val cleanFolder = (if (showNewFolder) newFolder else folder).trim()
                 when {
-                    cleanName.isEmpty() -> error = "یک نام برای دفتر بنویس."
-                    cleanFields.isEmpty() -> error = "حداقل یک فیلد با عنوان مشخص بساز."
+                    cleanName.isEmpty() -> error = if (isLoan) "یک نام برای سند وام بنویس." else "یک نام برای سند بنویس."
+                    !isLoan && cleanFields.isEmpty() -> error = "حداقل یک فیلد با عنوان مشخص بساز."
                     else -> {
                         error = null
                         onSave(
                             Template(
-                                id = initial?.id?.takeIf { existing } ?: "custom-" + UUID.randomUUID().toString().take(12),
+                                id = initial?.id?.takeIf { existing } ?: (if (isLoan) "loan-" else "custom-") + UUID.randomUUID().toString().take(12),
                                 name = cleanName,
                                 icon = icon,
                                 colorHex = colorHex,
                                 description = description.trim(),
                                 fields = cleanFields,
                                 isBuiltIn = false,
-                                sortOrder = initial?.takeIf { existing }?.sortOrder ?: (100 + existingCount)
+                                sortOrder = initial?.takeIf { existing }?.sortOrder ?: (100 + existingCount),
+                                kind = if (isLoan) "loan" else "ledger",
+                                folder = cleanFolder
                             )
                         )
                     }

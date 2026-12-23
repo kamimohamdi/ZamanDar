@@ -4,4 +4,5 @@
     <cache-path name="updates" path="updates/" />
     <external-files-path name="downloaded_updates" path="Download/" />
     <files-path name="attachments" path="attachments/" />
+    <files-path name="vault" path="vault/" />
 </paths>

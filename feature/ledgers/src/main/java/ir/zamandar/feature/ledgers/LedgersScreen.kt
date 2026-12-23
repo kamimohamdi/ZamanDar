@@ -21,13 +21,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +47,7 @@ import ir.zamandar.core.designsystem.component.GlassIconButton
 import ir.zamandar.core.designsystem.component.GlassPill
 import ir.zamandar.core.designsystem.component.IconBubble
 import ir.zamandar.core.designsystem.component.PageHeader
+import ir.zamandar.core.designsystem.component.SectionTitle
 import ir.zamandar.core.designsystem.component.TagChip
 import ir.zamandar.core.designsystem.component.ZamanIcons
 import ir.zamandar.core.designsystem.theme.LocalGlassTokens
@@ -54,8 +60,7 @@ import ir.zamandar.core.domain.model.LedgerSummary
 import ir.zamandar.core.domain.model.Template
 
 /**
- * تب «دفاتر»: گرید کارت‌های دفترها (قالب‌های آماده + قالب‌های سفارشی) با جمع ماه جاری و تعداد رکورد.
- * با انتخاب هر دفتر، فهرست رکوردهای همان دفتر نمایش داده می‌شود.
+ * تب «دفاتر و اسناد»: پوشه‌بندی، گرید کارت‌های دفترها (قالب‌های آماده + سفارشی + سند وام هوشمند) با جمع ماه جاری و تعداد رکورد.
  */
 @Composable
 fun LedgersScreen(
@@ -72,8 +77,15 @@ fun LedgersScreen(
     val (jy, jm, _) = PersianCalendar.epochDayToJalali(today)
     val monthStart = PersianCalendar.jalaliToEpochDay(jy, jm, 1)
     val monthEnd = PersianCalendar.jalaliToEpochDay(jy, jm, PersianCalendar.jalaliMonthLength(jy, jm))
-    val summaries = LedgerInsights.summarize(templates, entries, monthStart..monthEnd)
+    val allSummaries = LedgerInsights.summarize(templates, entries, monthStart..monthEnd)
     val tokens = LocalGlassTokens.current
+    val folders = templates.map { it.folder.trim() }.filter { it.isNotEmpty() }.distinct()
+    var selectedFolder by rememberSaveable { mutableStateOf("") } // "" = همه، "—" = بدون پوشه
+    val visible = when (selectedFolder) {
+        "" -> allSummaries
+        "—" -> allSummaries.filter { it.template.folder.isBlank() }
+        else -> allSummaries.filter { it.template.folder.trim() == selectedFolder }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -82,14 +94,25 @@ fun LedgersScreen(
     ) {
         item("header") {
             PageHeader(
-                title = "دفاتر",
-                subtitle = Formatters.digits("${templates.size} دفتر · ${entries.size} ثبت", persianDigits),
+                title = "دفاتر و اسناد",
+                subtitle = Formatters.digits("${templates.size} سند در ${folders.size.coerceAtLeast(if (templates.any { it.folder.isNotBlank() }) 1 else 0)} پوشه · ${entries.size} ثبت", persianDigits),
                 trailing = {
                     GlassIconButton(onClick = onNewLedger, tint = tokens.accent) {
-                        Icon(Icons.Filled.Add, contentDescription = "ساخت دفتر جدید", tint = tokens.accent, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Filled.Add, contentDescription = "ساخت سند جدید", tint = tokens.accent, modifier = Modifier.size(22.dp))
                     }
                 }
             )
+        }
+        if (folders.isNotEmpty()) {
+            item("folders") {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FolderChip("همه", selectedFolder == "", tokens.accent) { selectedFolder = "" }
+                    folders.forEach { f ->
+                        FolderChip("📁 $f", selectedFolder == f, tokens.accent) { selectedFolder = f }
+                    }
+                    FolderChip("بدون پوشه", selectedFolder == "—", tokens.accent) { selectedFolder = "—" }
+                }
+            }
         }
         item("month") {
             GlassCard(cornerRadius = 22.dp, contentPadding = PaddingValues(14.dp)) {
@@ -105,7 +128,7 @@ fun LedgersScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    val monthTotal = summaries.sumOf { it.thisMonthAmount }
+                    val monthTotal = allSummaries.filter { it.template.kind != "loan" }.sumOf { it.thisMonthAmount }
                     Column(horizontalAlignment = Alignment.End) {
                         Text("جمع مبلغ‌ها", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
@@ -119,9 +142,21 @@ fun LedgersScreen(
             }
         }
         item("section") {
-            ir.zamandar.core.designsystem.component.SectionTitle("دفترهای من", subtitle = "روی هر دفتر بزن تا ثبت‌هایش را ببینی")
+            SectionTitle(
+                if (selectedFolder.isEmpty()) "دفترها و اسناد من" else if (selectedFolder == "—") "اسناد بدون پوشه" else "پوشه $selectedFolder",
+                subtitle = "روی هر سند بزن تا ثبت‌ها و یادآورهایش را ببینی"
+            )
         }
-        items(summaries.chunked(2), key = { row -> row.joinToString("|") { it.template.id } }) { row ->
+        if (visible.isEmpty()) {
+            item("emptyFolder") {
+                EmptyState(
+                    icon = ZamanIcons.forName("book"),
+                    title = "در این پوشه سندی نیست",
+                    subtitle = "با دکمه + یک سند جدید بساز و پوشه‌اش را انتخاب کن."
+                )
+            }
+        }
+        items(visible.chunked(2), key = { row -> row.joinToString("|") { it.template.id } }) { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { summary ->
                     LedgerCard(
@@ -139,8 +174,17 @@ fun LedgersScreen(
 }
 
 @Composable
+private fun FolderChip(text: String, selected: Boolean, tint: Color, onClick: () -> Unit) {
+    GlassPill(selected = selected, tint = tint, onClick = onClick, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)) {
+        Text(text, style = MaterialTheme.typography.labelMedium, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
 private fun LedgerCard(summary: LedgerSummary, persianDigits: Boolean, onClick: () -> Unit, onEdit: () -> Unit, modifier: Modifier = Modifier) {
-    val tint = Color(EntryFormat.parseColor(summary.template.colorHex))
+    val template = summary.template
+    val isLoan = template.kind == "loan"
+    val tint = Color(EntryFormat.parseColor(template.colorHex))
     GlassCard(
         modifier = modifier,
         cornerRadius = 24.dp,
@@ -152,18 +196,20 @@ private fun LedgerCard(summary: LedgerSummary, persianDigits: Boolean, onClick: 
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBubble(icon = ZamanIcons.forName(summary.template.icon), tint = tint, size = 42.dp, iconSize = 21.dp)
+                IconBubble(icon = ZamanIcons.forName(template.icon), tint = tint, size = 42.dp, iconSize = 21.dp)
                 Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(tint.copy(alpha = 0.12f)).clickable(onClick = onEdit),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.Edit, contentDescription = "ویرایش قالب ${summary.template.name}", tint = tint, modifier = Modifier.size(15.dp))
+                if (!template.isBuiltIn) {
+                    Box(
+                        Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(tint.copy(alpha = 0.12f)).clickable(onClick = onEdit),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = "ویرایش سند ${template.name}", tint = tint, modifier = Modifier.size(15.dp))
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                summary.template.name,
+                template.name,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -172,33 +218,40 @@ private fun LedgerCard(summary: LedgerSummary, persianDigits: Boolean, onClick: 
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                if (summary.count == 0) "هنوز خالی است" else Formatters.digits("${summary.count} ثبت", persianDigits),
+                when {
+                    isLoan && summary.count == 0 -> "هنوز وامی نداری"
+                    summary.count == 0 -> "هنوز خالی است"
+                    isLoan -> Formatters.digits("${summary.count} قسط", persianDigits)
+                    else -> Formatters.digits("${summary.count} ثبت", persianDigits)
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(10.dp))
-            Text("این ماه", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (isLoan) "جمع اقساط" else "این ماه", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
-                text = if (summary.thisMonthAmount == 0.0) "—" else Formatters.formatMoney(summary.thisMonthAmount, "", persianDigits),
+                text = if (summary.totalAmount == 0.0 && isLoan) "—" else if (summary.thisMonthAmount == 0.0 && !isLoan) "—" else Formatters.formatMoney(if (isLoan) summary.totalAmount else summary.thisMonthAmount, "", persianDigits),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = tint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (summary.template.isBuiltIn) {
-                Spacer(Modifier.height(8.dp))
-                TagChip(if (summary.template.id.startsWith("builtin-income") || summary.template.id == "builtin-income") "درآمدی" else if (summary.template.id == "builtin-expenses") "هزینه‌ای" else "آماده", tint = tint)
-            } else {
-                Spacer(Modifier.height(8.dp))
-                TagChip("سفارشی", tint = tint)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                when {
+                    isLoan -> TagChip("وام هوشمند", tint = tint)
+                    template.isBuiltIn -> TagChip(if (template.id == "builtin-income") "درآمدی" else if (template.id == "builtin-expenses") "هزینه‌ای" else "آماده", tint = tint)
+                    else -> TagChip("سفارشی", tint = tint)
+                }
+                if (template.folder.isNotBlank() && !isLoan) TagChip(template.folder.trim(), tint = tint)
             }
         }
     }
 }
 
 /**
- * صفحه جزئیات یک دفتر: فهرست ثبت‌های آن + دکمه افزودن ثبت جدید با قالب همین دفتر.
+ * صفحه جزئیات یک دفتر یا سند: فهرست ثبت‌ها + یادآورهای داخل سند + دکمه‌های افزودن ثبت و یادآور.
  */
 @Composable
 fun LedgerDetailScreen(
@@ -212,12 +265,16 @@ fun LedgerDetailScreen(
     onToggleDone: (Entry) -> Unit,
     onDeleteTemplate: () -> Unit,
     onEditTemplate: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onAddReminder: () -> Unit = {},
+    onToggleReminderDone: (Entry) -> Unit = {},
+    onDeleteEntry: ((Entry) -> Unit)? = null,
+    is24h: Boolean = true
 ) {
     val tint = Color(EntryFormat.parseColor(template.colorHex))
-    val tokens = LocalGlassTokens.current
     val list = LedgerInsights.entriesOf(entries, template.id)
     val total = list.sumOf { it.amount ?: 0.0 }
+    val reminders = remember(list) { list.filter { it.reminderAtMillis != null }.sortedBy { it.reminderAtMillis } }
     Column(modifier.fillMaxSize()) {
         PageHeader(
             title = template.name,
@@ -226,7 +283,7 @@ fun LedgerDetailScreen(
             trailing = {
                 if (!template.isBuiltIn) {
                     GlassIconButton(onClick = onEditTemplate, tint = tint) {
-                        Icon(Icons.Filled.Edit, contentDescription = "ویرایش قالب", tint = tint, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Filled.Edit, contentDescription = "ویرایش سند", tint = tint, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -244,12 +301,38 @@ fun LedgerDetailScreen(
                         Column(Modifier.weight(1f)) {
                             Text(Formatters.digits("${list.size} ثبت", persianDigits), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                             Text(if (total == 0.0) "جمع مبلغ: —" else "جمع مبلغ: " + Formatters.formatMoney(total, "تومان", persianDigits), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (template.folder.isNotBlank()) Text("پوشه: ${template.folder.trim()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         GlassIconButton(onClick = onAddEntry, tint = tint) {
                             Icon(Icons.Filled.Add, contentDescription = "ثبت جدید در ${template.name}", tint = tint, modifier = Modifier.size(22.dp))
                         }
                     }
                 }
+            }
+            // یادآورهای داخل همین سند
+            item("remindersHeader") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconBubble(icon = ZamanIcons.Clock, tint = tint, size = 38.dp, iconSize = 19.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("یادآورهای این سند", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+                        Text(
+                            if (reminders.isEmpty()) "هنوز یادآوری برای این سند نگذاشتی" else Formatters.digits("${reminders.size} یادآور · ${reminders.count { !it.reminderDone }} فعال", persianDigits),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    GlassPill(onClick = onAddReminder, tint = tint, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Notifications, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("افزودن یادآور", style = MaterialTheme.typography.labelSmall, color = tint, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            items(reminders, key = { "rem_" + it.id }) { entry ->
+                InDocumentReminderRow(entry, tint, persianDigits, is24h, onClick = { onOpenEntry(entry) }, onToggle = { onToggleReminderDone(entry) })
             }
             if (template.fields.isNotEmpty()) {
                 item("fields") {
@@ -262,13 +345,13 @@ fun LedgerDetailScreen(
                 item("empty") {
                     EmptyState(
                         icon = ZamanIcons.forName(template.icon),
-                        title = "این دفتر هنوز ثبتی ندارد",
-                        subtitle = "اولین ثبت را با دکمه + اضافه کن؛ فیلدهایش از همین قالب پر می‌شوند."
+                        title = "این سند هنوز ثبتی ندارد",
+                        subtitle = "با + اولین ثبت را اضافه کن؛ یا با «افزودن یادآور» یک یادآور زمان‌دار داخل همین سند بساز."
                     )
                 }
             } else {
                 items(list, key = { it.id }) { entry ->
-                    LedgerEntryRow(entry, template, persianDigits, calendarSystem, onClick = { onOpenEntry(entry) }, onToggleDone = { onToggleDone(entry) })
+                    LedgerEntryRow(entry, template, persianDigits, calendarSystem, onClick = { onOpenEntry(entry) }, onToggleDone = { onToggleDone(entry) }, onDelete = onDeleteEntry?.let { { it(entry) } })
                 }
             }
             if (!template.isBuiltIn) {
@@ -278,7 +361,7 @@ fun LedgerDetailScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFD9534F), modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("حذف این قالب سفارشی", style = MaterialTheme.typography.labelMedium, color = Color(0xFFD9534F))
+                            Text("حذف این سند سفارشی", style = MaterialTheme.typography.labelMedium, color = Color(0xFFD9534F))
                         }
                     }
                 }
@@ -287,8 +370,47 @@ fun LedgerDetailScreen(
     }
 }
 
+/** سطر یادآور داخل سند: زمان، وضعیت و دکمه انجام/بازگردانی */
 @Composable
-private fun LedgerEntryRow(entry: Entry, template: Template, persianDigits: Boolean, calendarSystem: ir.zamandar.core.domain.model.CalendarSystem, onClick: () -> Unit, onToggleDone: () -> Unit) {
+internal fun InDocumentReminderRow(entry: Entry, tint: Color, persianDigits: Boolean, is24h: Boolean, onClick: () -> Unit, onToggle: () -> Unit) {
+    val at = entry.reminderAtMillis ?: return
+    val zoned = remember(at) { java.time.ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(at), java.time.ZoneId.systemDefault()) }
+    val epochDay = zoned.toLocalDate().toEpochDay()
+    val done = entry.reminderDone
+    val past = at < System.currentTimeMillis()
+    val statusColor = when { done -> Color(0xFF2E9D6A); past -> Color(0xFF8A8F98); else -> tint }
+    val statusText = when { done -> "انجام شد"; past -> "زمان گذشته"; else -> "فعال" }
+    GlassCard(onClick = onClick, tint = tint, alpha = 0.22f, cornerRadius = 20.dp, contentPadding = PaddingValues(12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(if (done) Color(0xFF2E9D6A) else tint.copy(alpha = 0.15f)).clickable(onClick = onToggle),
+                contentAlignment = Alignment.Center
+            ) {
+                if (done) Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
+                else Icon(Icons.Filled.Notifications, contentDescription = "علامت انجام یادآور ${entry.title}", tint = tint, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(entry.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    PersianCalendar.formatJalali(epochDay).let { Formatters.digits(it, persianDigits) } + " · " + Formatters.formatTime(zoned.hour, zoned.minute, is24h, persianDigits),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(statusText, style = MaterialTheme.typography.labelSmall, color = statusColor, fontWeight = FontWeight.Bold)
+            }
+            if (!done) {
+                GlassPill(onClick = onToggle, tint = statusColor, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text("انجام شد", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = statusColor)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LedgerEntryRow(entry: Entry, template: Template, persianDigits: Boolean, calendarSystem: ir.zamandar.core.domain.model.CalendarSystem, onClick: () -> Unit, onToggleDone: () -> Unit, onDelete: (() -> Unit)? = null) {
     val tint = Color(EntryFormat.parseColor(template.colorHex))
     GlassCard(onClick = onClick, cornerRadius = 20.dp, contentPadding = PaddingValues(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -302,17 +424,29 @@ private fun LedgerEntryRow(entry: Entry, template: Template, persianDigits: Bool
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(entry.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    Formatters.formatDate(entry.dateEpochDay, calendarSystem, persianDigits) + if (entry.shortText.isNotBlank()) " · ${entry.shortText}" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.reminderAtMillis != null) {
+                        Text(if (entry.reminderDone) "🔔" else "⏰", fontSize = 11.sp)
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    Text(
+                        Formatters.formatDate(entry.dateEpochDay, calendarSystem, persianDigits) + if (entry.shortText.isNotBlank()) " · ${entry.shortText}" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             entry.amount?.let {
                 Spacer(Modifier.width(8.dp))
                 Text(Formatters.formatMoney(it, entry.unit, persianDigits), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = tint, fontSize = 12.sp)
+            }
+            if (onDelete != null) {
+                Spacer(Modifier.width(4.dp))
+                Box(Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFFD9534F).copy(alpha = 0.10f)).clickable(onClick = onDelete), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Delete, contentDescription = "حذف ${entry.title}", tint = Color(0xFFD9534F), modifier = Modifier.size(15.dp))
+                }
             }
         }
     }

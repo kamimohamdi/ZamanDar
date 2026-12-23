@@ -36,6 +36,11 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
 
     private var initialized = false
 
+    init {
+        // کش همگام تنظیمات برای اعلان‌ها و گیرنده‌ها (بی‌صدا در پس‌زمینه)
+        runCatching { settingsRepo.observe(viewModelScope) }
+    }
+
     /** بارگذاری اولیه داده‌ها از پایگاه داده رمزنگاری‌شده */
     fun initialize() {
         if (initialized) return
@@ -47,6 +52,7 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
                 vaultRepo.refresh()
                 ReminderNotifier.ensureChannel(getApplication())
             }
+            runCatching { settingsRepo.load() }
             // پس از بارگذاری، همه زنگ‌ها با وضعیت واقعی داده‌ها هم‌گام می‌شوند تا زنگ جامانده یا کهنه نماند.
             refreshReminderAlarms()
         }
@@ -62,6 +68,13 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
             ReminderNotifier.ensureChannel(getApplication())
             ReminderNotifier.resync(getApplication(), entries.value)
         }
+        // اعلان دائمی «امروز» و زنگ تازه‌سازی نیمه‌شب آن جدا از زنگ یادآورها مدیریت می‌شوند تا خطای یکی به دیگری آسیب نزند.
+        runCatching {
+            val app = getApplication<Application>()
+            val s = settingsRepo.snapshot()
+            ReminderNotifier.showPersistentToday(app, entries.value, settings = s, dark = ReminderNotifier.isDarkTheme(app, s))
+        }
+        runCatching { ReminderNotifier.scheduleTodayRefresh(getApplication()) }
     }
 
     /** ذخیره رکورد و همگام‌سازی زنگ یادآور آن در AlarmManager */
@@ -78,9 +91,11 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
             if (at != null && !toSave.reminderDone && !toSave.done) {
                 // زمان آینده همان زمان است؛ زمان گذشته با تکرار به رخداد بعدی منتقل می‌شود
                 val next = ReminderNotifier.nextTrigger(toSave, now)
-                if (next != null) ReminderNotifier.schedule(getApplication(), toSave.id, toSave.title, next)
+                if (next != null) ReminderNotifier.scheduleReminder(getApplication(), toSave.id, toSave.title, next, settingsRepo.snapshot())
             }
         }
+        // پس از هر ذخیره/تغییر، اعلان دائمی امروز و زنگ‌ها با داده‌های تازه هم‌گام می‌شوند
+        refreshReminderAlarms()
         onDone()
     }
 
@@ -92,6 +107,45 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
             entriesRepo.delete(id)
             deleteLocalAttachments(localPaths)
         }
+        refreshReminderAlarms()
+    }
+
+    /** ذخیره گروهی ثبت‌ها (مثلاً اقساط یک وام تازه‌ساخته): ابتدا همه ذخیره، سپس زنگ‌ها یک‌بار هم‌گام می‌شوند */
+    fun saveEntries(list: List<Entry>, onDone: () -> Unit = {}) = viewModelScope.launch {
+        if (list.isEmpty()) return@launch
+        runCatching {
+            val now = System.currentTimeMillis()
+            val app = getApplication<Application>()
+            val s = settingsRepo.snapshot()
+            list.forEach { raw ->
+                val e = raw.copy(createdMillis = if (raw.createdMillis == 0L) now else raw.createdMillis, updatedMillis = now)
+                entriesRepo.upsert(e)
+                ReminderNotifier.cancel(app, e.id)
+                val at = e.reminderAtMillis
+                if (at != null && !e.reminderDone && !e.done) {
+                    ReminderNotifier.nextTrigger(e, now)?.let { next -> ReminderNotifier.scheduleReminder(app, e.id, e.title, next, s) }
+                }
+            }
+        }
+        refreshReminderAlarms()
+        onDone()
+    }
+
+    /** حذف گروهی ثبت‌ها (لوازمی مثل پاک‌کردن کل اقساط یک وام) با پاک‌سازی زنگ‌ها و یک هم‌گام‌سازی نهایی */
+    fun deleteEntries(items: List<Entry>) = viewModelScope.launch {
+        if (items.isEmpty()) return@launch
+        runCatching {
+            val app = getApplication<Application>()
+            val files = mutableListOf<String>()
+            items.forEach { e ->
+                ReminderNotifier.cancel(app, e.id)
+                ReminderNotifier.dismiss(app, e.id)
+                e.attachments.map { it.storedPath }.filter { it.isNotBlank() }.let { files += it }
+                entriesRepo.delete(e.id)
+            }
+            deleteLocalAttachments(files)
+        }
+        refreshReminderAlarms()
     }
 
     /** حذف فایل‌های پیوست فقط اگر داخل پوشه اختصاصی برنامه (filesDir) باشند */
@@ -119,6 +173,7 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
             ReminderNotifier.cancel(getApplication(), entry.id)
             entriesRepo.upsert(entry.copy(reminderDone = !entry.reminderDone))
         }
+        refreshReminderAlarms()
     }
 
     /** به تعویق انداختن یادآور: زمان جدید = حالا + مدت داده‌شده */
@@ -128,15 +183,21 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
             val updated = entry.copy(reminderAtMillis = next, reminderDone = false, done = false)
             entriesRepo.upsert(updated)
             ReminderNotifier.cancel(getApplication(), entry.id)
-            ReminderNotifier.schedule(getApplication(), entry.id, entry.title, next)
+            ReminderNotifier.scheduleReminder(getApplication(), entry.id, entry.title, next, settingsRepo.snapshot())
         }
+        refreshReminderAlarms()
     }
 
     fun saveTemplate(template: Template) = viewModelScope.launch { runCatching { templatesRepo.save(template) } }
 
     fun deleteTemplate(id: String) = viewModelScope.launch { runCatching { templatesRepo.delete(id) } }
 
-    fun updateSettings(transform: (AppSettings) -> AppSettings) = viewModelScope.launch { settingsRepo.update(transform) }
+    fun updateSettings(transform: (AppSettings) -> AppSettings) = viewModelScope.launch {
+        settingsRepo.update(transform)
+        // اطمینان از اینکه کش همگام تازه شده و اعلان‌ها با تنظیمات جدید بازسازی شوند
+        runCatching { settingsRepo.load() }
+        refreshReminderAlarms()
+    }
 
     /* ------------------------------ گاوصندوق ------------------------------ */
 
@@ -158,4 +219,13 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
             templatesRepo.refresh()
         }
     }
+
+    /** جایگزینی کامل گاوصندوق هنگام بازیابی پشتیبان (اقلام و فایل‌های رسانه‌ای که پیش‌تر در پوشهٔ vault نوشته شده‌اند) */
+    suspend fun replaceVault(list: List<VaultItem>): Boolean = runCatching {
+        vaultRepo.replaceAll(list)
+        true
+    }.getOrDefault(false)
+
+    /** خواندن اقلام تازهٔ گاوصندوق برای بستهٔ پشتیبان */
+    suspend fun vaultSnapshot(): List<VaultItem> = runCatching { vaultRepo.snapshot() }.getOrDefault(vaultItems.value)
 }

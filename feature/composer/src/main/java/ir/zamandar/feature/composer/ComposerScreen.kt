@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -46,12 +47,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -98,16 +101,37 @@ fun ComposerSheet(
     onDelete: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val androidContext = androidx.compose.ui.platform.LocalContext.current
+    var imeOpen by remember { mutableStateOf(false) }
+    androidx.compose.runtime.DisposableEffect(androidContext) {
+        val view = android.view.View(androidContext)
+        val listener = object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                val r = android.graphics.Rect()
+                view.getWindowVisibleDisplayFrame(r)
+                val metrics = androidContext.resources.displayMetrics
+                val hidden = metrics.heightPixels - r.bottom
+                val navBar = metrics.density * 48f
+                imeOpen = hidden > navBar + metrics.density * 80f
+            }
+        }
+        view.viewTreeObserver.addOnGlobalLayoutListener(listener)
+        onDispose { view.viewTreeObserver.removeOnGlobalLayoutListener(listener) }
+    }
+    // با باز شدن کیبورد، پیش‌نمایش و بخش‌های بالایی جمع می‌شوند تا فیلدهای پایین جا داشته باشند
+    val compactTop = imeOpen
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) },
         dragHandle = {
-            Box(Modifier.padding(vertical = 10.dp).size(width = 44.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)))
+            Box(Modifier.padding(vertical = 8.dp).size(width = 44.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)))
         }
     ) {
-        ComposerContent(state, onChange, onSave, onDismiss, templates, onPickTemplate, persianDigits, onDelete)
+        ComposerContent(state, onChange, onSave, onDismiss, templates, onPickTemplate, persianDigits, onDelete, compactTop = compactTop)
     }
 }
 
@@ -122,10 +146,12 @@ fun ComposerContent(
     templates: List<Template> = emptyList(),
     onPickTemplate: (Template) -> Unit = {},
     persianDigits: Boolean = true,
-    onDelete: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null,
+    compactTop: Boolean = false
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showCalendar by remember { mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
 
     Column(
         modifier = Modifier
@@ -135,6 +161,31 @@ fun ComposerContent(
             .padding(horizontal = 16.dp)
             .padding(bottom = 20.dp)
     ) {
+        if (compactTop) {
+            // نوار باریک هنگام باز بودن کیبورد: عنوان + دکمه ذخیره همیشه در دسترس
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                Text(
+                    text = if (state.isEditing) "ویرایش زمان‌دار" else "زمان‌دار جدید",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                GradientButton(
+                    text = "ذخیره",
+                    enabled = state.canSave,
+                    onClick = onSave,
+                    colors = listOf(Color(EntryFormat.parseColor(state.colorHex)), LocalGlassTokens.current.accent)
+                )
+                Spacer(Modifier.width(6.dp))
+                GlassIconButtonSmall(onClick = {
+                    focusManager.clearFocus(force = true)
+                    onDismiss()
+                }, contentDescription = "بستن") {
+                    Icon(Icons.Filled.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                }
+            }
+        } else {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = if (state.isEditing) "ویرایش زمان‌دار" else "ساخت زمان‌دار جدید",
@@ -174,6 +225,7 @@ fun ComposerContent(
                 }
             }
             Spacer(Modifier.height(12.dp))
+        }
         }
 
         // نام
@@ -231,21 +283,31 @@ fun ComposerContent(
         )
         Spacer(Modifier.height(14.dp))
 
-        // سوییچ بخش‌های اختیاری
-        SectionLabel("بخش‌های اختیاری")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionToggle("متن کوتاه", state.sections.shortText) { onChange(state.copy(sections = state.sections.copy(shortText = it))) }
-            SectionToggle("متن بلند", state.sections.richText) { onChange(state.copy(sections = state.sections.copy(richText = it))) }
-            SectionToggle("مبلغ", state.sections.amount) { onChange(state.copy(sections = state.sections.copy(amount = it))) }
-            SectionToggle("چک‌لیست", state.sections.checklist) { onChange(state.copy(sections = state.sections.copy(checklist = it, table = if (it) false else state.sections.table))) }
-            SectionToggle("جدول", state.sections.table) { onChange(state.copy(sections = state.sections.copy(table = it, checklist = if (it) false else state.sections.checklist))) }
-            SectionToggle("پیوست", state.sections.attachments) { onChange(state.copy(sections = state.sections.copy(attachments = it))) }
-            SectionToggle("یادآور", state.sections.reminder) { onChange(state.copy(sections = state.sections.copy(reminder = it))) }
-            SectionToggle("برچسب", state.sections.tags) { onChange(state.copy(sections = state.sections.copy(tags = it))) }
-            SectionToggle("سنجاق", state.pinned) { onChange(state.copy(pinned = it)) }
-            SectionToggle("انجام‌شده", state.done) { onChange(state.copy(done = it)) }
+        // بخش‌های اختیاری — گرید دوستونه منظم با کارت‌های هم‌اندازه
+        val optionalCards: List<OptionalSection> = listOf(
+            OptionalSection("متن کوتاه", ZamanIcons.Notebook, state.sections.shortText) { onChange(state.copy(sections = state.sections.copy(shortText = it))) },
+            OptionalSection("متن بلند", ZamanIcons.Pencil, state.sections.richText) { onChange(state.copy(sections = state.sections.copy(richText = it))) },
+            OptionalSection("مبلغ", ZamanIcons.Coins, state.sections.amount) { onChange(state.copy(sections = state.sections.copy(amount = it))) },
+            OptionalSection("چک‌لیست", ZamanIcons.Checklist, state.sections.checklist) { onChange(state.copy(sections = state.sections.copy(checklist = it, table = if (it) false else state.sections.table))) },
+            OptionalSection("جدول", ZamanIcons.Table, state.sections.table) { onChange(state.copy(sections = state.sections.copy(table = it, checklist = if (it) false else state.sections.checklist))) },
+            OptionalSection("پیوست", ZamanIcons.Paperclip, state.sections.attachments) { onChange(state.copy(sections = state.sections.copy(attachments = it))) },
+            OptionalSection("یادآور", ZamanIcons.Clock, state.sections.reminder) { onChange(state.copy(sections = state.sections.copy(reminder = it))) },
+            OptionalSection("برچسب", ZamanIcons.Sparkle, state.sections.tags) { onChange(state.copy(sections = state.sections.copy(tags = it))) },
+            OptionalSection("سنجاق", ZamanIcons.Pin, state.pinned) { onChange(state.copy(pinned = it)) },
+            OptionalSection("انجام‌شده", ZamanIcons.Shield, state.done) { onChange(state.copy(done = it)) }
+        )
+        OptionalSectionTitle(active = optionalCards.count { it.checked })
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            optionalCards.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { card ->
+                        OptionalSectionCard(card, Modifier.weight(1f))
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(10.dp))
 
         if (state.sections.shortText) {
             SectionLabel("متن کوتاه")
@@ -415,20 +477,86 @@ private fun GlassField(
     }
 }
 
+/** مدل یک ردیف اختیاری برای ساخت کارت‌های هم‌اندازه در گرید دوستونه */
+private data class OptionalSection(
+    val title: String,
+    val icon: ImageVector,
+    val checked: Boolean,
+    val onChecked: (Boolean) -> Unit
+)
+
 @Composable
-private fun SectionToggle(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+private fun OptionalSectionTitle(active: Int) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "بخش‌های اختیاری",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(Modifier.weight(1f))
+        TagChip(
+            text = if (active == 0) "همه خاموش" else "${Formatters.digits(active.toString(), true)} بخش فعال",
+            tint = LocalGlassTokens.current.accent
+        )
+    }
+}
+
+@Composable
+private fun OptionalSectionCard(item: OptionalSection, modifier: Modifier = Modifier) {
     val tokens = LocalGlassTokens.current
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (checked) tokens.accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-            .clickable { onChecked(!checked) }
-            .padding(start = 12.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val accent = tokens.accent
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                if (item.checked) accent.copy(alpha = if (tokens.isDark) 0.16f else 0.10f)
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = if (tokens.isDark) 0.05f else 0.035f)
+            )
+            .clickable { item.onChecked(!item.checked) }
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = if (checked) tokens.accent else MaterialTheme.colorScheme.onSurface)
-        Spacer(Modifier.width(4.dp))
-        Switch(checked = checked, onCheckedChange = onChecked, modifier = Modifier.size(width = 36.dp, height = 24.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (item.checked) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = null,
+                    tint = if (item.checked) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (item.checked) accent else MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (item.checked) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(2.dp))
+            Switch(
+                checked = item.checked,
+                onCheckedChange = item.onChecked,
+                modifier = Modifier.height(30.dp),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = accent,
+                    checkedBorderColor = accent,
+                    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    uncheckedTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                    uncheckedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)
+                )
+            )
+        }
     }
 }
 
@@ -630,22 +758,36 @@ private fun ChecklistEditor(state: ComposerState, onChange: (ComposerState) -> U
 
 @Composable
 private fun TagsEditor(state: ComposerState, onChange: (ComposerState) -> Unit) {
+    // ورودی محلی؛ برچسب فقط با Enter، ویرگول یا دکمه «افزودن» ثبت می‌شود تا هر کاراکتر جدا نشود.
+    var draft by rememberSaveable { mutableStateOf("") }
+    fun commit(raw: String) {
+        val parts = raw.split("،", ",", " ", "\n").map { it.trim().trimStart('#') }.filter { it.isNotEmpty() }
+        if (parts.isNotEmpty()) onChange(state.copy(tags = (state.tags + parts).distinct()))
+        draft = ""
+    }
     SectionLabel("برچسب‌ها")
     Row(verticalAlignment = Alignment.CenterVertically) {
         GlassField(
-            value = "",
+            value = draft,
             onValueChange = { raw ->
-                val parts = raw.split("،", ",", " ", "\n").map { it.trim().trimStart('#') }.filter { it.isNotEmpty() }
-                if (parts.isNotEmpty()) onChange(state.copy(tags = (state.tags + parts).distinct()))
+                if (raw.any { it == '،' || it == ',' || it == '\n' }) commit(raw) else draft = raw
             },
-            placeholder = "برچسب بنویس و با فاصله یا ویرگول جدا کن…",
+            placeholder = "برچسب بنویس؛ Enter یا ویرگول برای افزودن…",
             singleLine = true,
             modifier = Modifier.weight(1f)
         )
+        Spacer(Modifier.width(6.dp))
+        GlassPill(
+            onClick = { if (draft.isNotBlank()) commit(draft) },
+            tint = LocalGlassTokens.current.accent,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+        ) {
+            Text("افزودن", style = MaterialTheme.typography.labelMedium, color = LocalGlassTokens.current.accent)
+        }
     }
     if (state.tags.isNotEmpty()) {
         Spacer(Modifier.height(6.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             state.tags.forEach { tag ->
                 GlassPill(onClick = { onChange(state.copy(tags = state.tags - tag)) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
                     Text("#$tag  ×", style = MaterialTheme.typography.labelSmall, color = LocalGlassTokens.current.accent)
@@ -655,115 +797,233 @@ private fun TagsEditor(state: ComposerState, onChange: (ComposerState) -> Unit) 
     }
 }
 
+/**
+ * ویرایشگر یادآور (بازطراحی‌شده):
+ * تاریخِ یادآور از تاریخِ خودِ زمان‌دار گرفته می‌شود؛ اگر زمان‌دار برای روزهای آینده باشد،
+ * زنگ دقیقاً روی همان روزِ آینده کوک می‌شود (نه امروز). ساعت و دقیقه با شبکهٔ چیپ‌های
+ * خوانا انتخاب می‌شوند و خلاصهٔ «چه روزی، چه ساعتی» همیشه بالای کارت دیده می‌شود.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReminderEditor(state: ComposerState, onChange: (ComposerState) -> Unit, persianDigits: Boolean) {
     SectionLabel("یادآور")
+    val tokens = LocalGlassTokens.current
+    val accent = tokens.accent
     val millis = state.reminderAtMillis
     val zone = remember { java.time.ZoneId.systemDefault() }
-    val moment = remember(millis) {
-        java.time.Instant.ofEpochMilli(millis ?: System.currentTimeMillis()).atZone(zone)
+    val now = remember(millis, state.dateEpochDay) { java.time.ZonedDateTime.now(zone) }
+    val today = now.toLocalDate()
+    val entryDate = remember(state.dateEpochDay) { java.time.LocalDate.ofEpochDay(state.dateEpochDay) }
+    // تاریخ مبنای یادآور: اگر زنگی تنظیم شده باشد، روزِ همان زنگ؛ وگرنه روز ثبت (اگر گذشته باشد، امروز)
+    val baseDate: java.time.LocalDate = remember(millis, entryDate, today) {
+        when {
+            millis != null -> java.time.Instant.ofEpochMilli(millis).atZone(zone).toLocalDate().let { d -> if (d.isBefore(today)) today else d }
+            entryDate.isBefore(today) -> today
+            else -> entryDate
+        }
+    }
+    val moment = remember(millis, baseDate) {
+        millis?.let { java.time.Instant.ofEpochMilli(it).atZone(zone) } ?: baseDate.atTime(9, 0).atZone(zone)
     }
     val hour: Int = moment.hour
     val minute: Int = moment.minute
-    fun setTime(h: Int, m: Int) {
-        val base = java.time.Instant.ofEpochMilli(millis ?: System.currentTimeMillis()).atZone(zone)
-        val next = base.withHour((h + 24) % 24).withMinute((m + 60) % 60).withSecond(0).withNano(0)
-        onChange(state.copy(reminderAtMillis = next.toInstant().toEpochMilli()))
+    var use24 by remember { mutableStateOf(true) }
+    var movedNote by remember { mutableStateOf(false) }
+    fun at(date: java.time.LocalDate, h: Int, m: Int): java.time.ZonedDateTime =
+        date.atTime(h, m).atZone(zone).withSecond(0).withNano(0)
+    fun commit(date: java.time.LocalDate, h: Int, m: Int) {
+        var candidate = at(date, h, m)
+        var moved = false
+        // ساعت گذشته برای امروز: به همان ساعت در فردا منتقل می‌شود و به کاربر اطلاع داده می‌شود
+        while (!candidate.isAfter(java.time.ZonedDateTime.now(zone))) {
+            candidate = candidate.plusDays(1)
+            moved = true
+        }
+        movedNote = moved
+        onChange(state.copy(reminderAtMillis = candidate.toInstant().toEpochMilli()))
     }
-    GlassCard(cornerRadius = 20.dp, contentPadding = PaddingValues(12.dp)) {
+    fun setTime(h: Int, m: Int) {
+        val current = millis?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        val date = if (current != null && !current.isBefore(today)) current else baseDate
+        commit(date, (h + 24) % 24, (m + 60) % 60)
+    }
+    fun enableDefault() {
+        val date = if (entryDate.isBefore(today)) today else entryDate
+        if (date.isAfter(today)) {
+            movedNote = false
+            onChange(state.copy(reminderAtMillis = at(date, 9, 0).toInstant().toEpochMilli()))
+        } else {
+            val next = now.plusHours(1).withMinute(0).withSecond(0).withNano(0)
+            movedNote = false
+            onChange(state.copy(reminderAtMillis = next.toInstant().toEpochMilli()))
+        }
+    }
+    val jalali = remember(baseDate) { PersianCalendar.epochDayToJalali(baseDate.toEpochDay()) }
+    val weekday = remember(baseDate) { PersianCalendar.weekdayNames[PersianCalendar.persianWeekdayIndex(baseDate.toEpochDay())] }
+    val dateSummary = weekday + " " + Formatters.digits("${jalali.third} ${PersianCalendar.jalaliMonthName(jalali.second)}", persianDigits)
+
+    GlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(14.dp)) {
         Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Notifications, contentDescription = null, tint = LocalGlassTokens.current.accent, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (millis == null) "هنوز زمانی انتخاب نشده — با تغییر ساعت، یادآور فعال می‌شود" else Formatters.formatTime(hour, minute, true, persianDigits),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            if (millis != null) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TimeStepper(
-                        label = "ساعت",
-                        value = Formatters.digits("%02d".format(hour), persianDigits),
-                        onMinus = { setTime(hour - 1, minute) },
-                        onPlus = { setTime(hour + 1, minute) },
-                        minusDescription = "یک ساعت کمتر",
-                        plusDescription = "یک ساعت بیشتر"
+                Box(Modifier.size(34.dp).clip(CircleShape).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (millis == null) "یادآور خاموش است" else Formatters.formatTime(hour, minute, use24, persianDigits),
+                        style = if (millis == null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = if (millis == null) MaterialTheme.colorScheme.onSurface else accent
                     )
-                    TimeStepper(
-                        label = "دقیقه",
-                        value = Formatters.digits("%02d".format(minute), persianDigits),
-                        onMinus = { setTime(hour, minute - 5) },
-                        onPlus = { setTime(hour, minute + 5) },
-                        minusDescription = "پنج دقیقه کمتر",
-                        plusDescription = "پنج دقیقه بیشتر"
+                    if (millis != null) {
+                        Text(dateSummary, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (millis != null) {
+                    GlassPill(onClick = { movedNote = false; onChange(state.copy(reminderAtMillis = null)) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text("خاموش", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (millis == null) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    when {
+                        entryDate.isAfter(today) -> "یادآور روی همین روزِ ثبت‌شده ($dateSummary) در ساعت ۹:۰۰ کوک می‌شود؛ می‌توانی ساعتش را هم عوض کنی."
+                        entryDate.isBefore(today) -> "این زمان‌دار برای گذشته است؛ یادآور از امروز در دسترس خواهد بود."
+                        else -> "یک ساعت بعد از الان یادآوری می‌شود؛ می‌توانی ساعت و دقیقه را دقیق‌تر انتخاب کنی."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                GradientButton(text = "فعال‌سازی یادآور", onClick = { enableDefault() }, colors = listOf(accent, accent.copy(alpha = 0.72f)), height = 42.dp, modifier = Modifier.fillMaxWidth())
+            } else {
+                Spacer(Modifier.height(10.dp))
+                // خلاصهٔ زمان دقیق
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(accent.copy(alpha = 0.10f)).padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("⏰", fontSize = 14.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "یادآور: " + dateSummary + " · " + Formatters.formatTime(hour, minute, use24, persianDigits),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        modifier = Modifier.weight(1f)
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                if (movedNote) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("این ساعت قبلاً گذشته بود؛ یادآور به همان ساعت در روز بعد منتقل شد.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("قالب ساعت", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    GlassPill(selected = use24, onClick = { use24 = true }, tint = accent, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp)) {
+                        Text("۲۴ ساعته", style = MaterialTheme.typography.labelSmall, color = if (use24) Color.White else MaterialTheme.colorScheme.onSurface)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    GlassPill(selected = !use24, onClick = { use24 = false }, tint = accent, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp)) {
+                        Text("۱۲ ساعته", style = MaterialTheme.typography.labelSmall, color = if (!use24) Color.White else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                // انتخاب ساعت
+                Text(if (use24) "ساعت" else if (hour < 12) "ساعت (ق.ظ)" else "ساعت (ب.ظ)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                val hours: List<Int> = if (use24) (0..23).toList() else (1..12).toList()
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    maxItemsInEachRow = 6,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    hours.forEach { h ->
+                        val realHour = if (use24) h else if (h == 12) (if (hour < 12) 0 else 12) else (h % 12) + (if (hour < 12) 0 else 12)
+                        val selected = if (use24) hour == h else ((hour % 12).let { if (it == 0) 12 else it } == h)
+                        TimeDialChip(
+                            label = Formatters.digits(h.toString(), persianDigits),
+                            selected = selected,
+                            accent = accent,
+                            description = "ساعت " + Formatters.digits(h.toString(), persianDigits),
+                            onClick = { setTime(realHour, minute) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                if (!use24) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val isAm = hour < 12
+                        GlassPill(selected = isAm, onClick = { setTime(if (hour >= 12) hour - 12 else hour, minute) }, tint = accent, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 7.dp), modifier = Modifier.weight(1f)) {
+                            Text("قبل از ظهر (ق.ظ)", style = MaterialTheme.typography.labelMedium, color = if (isAm) Color.White else MaterialTheme.colorScheme.onSurface)
+                        }
+                        GlassPill(selected = !isAm, onClick = { setTime(if (hour < 12) hour + 12 else hour, minute) }, tint = accent, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 7.dp), modifier = Modifier.weight(1f)) {
+                            Text("بعد از ظهر (ب.ظ)", style = MaterialTheme.typography.labelMedium, color = if (!isAm) Color.White else MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                // انتخاب دقیقه
+                Text("دقیقه", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    maxItemsInEachRow = 6,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    (0..55 step 5).forEach { m ->
+                        TimeDialChip(
+                            label = Formatters.digits("%02d".format(m), persianDigits),
+                            selected = minute == m,
+                            accent = accent,
+                            description = Formatters.digits("دقیقه $m", persianDigits),
+                            onClick = { setTime(hour, m) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("تکرار", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Recurrence.entries.forEach { r ->
-                        GlassPill(selected = state.recurrence == r, onClick = { onChange(state.copy(recurrence = r)) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                        GlassPill(selected = state.recurrence == r, tint = accent, onClick = { onChange(state.copy(recurrence = r)) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                             Text(r.title, style = MaterialTheme.typography.labelSmall, color = if (state.recurrence == r) Color.White else MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
-            } else {
-                GlassPill(
-                    onClick = {
-                        val base = java.time.Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone)
-                        val next = base.plusHours(1).withMinute(0).withSecond(0).withNano(0)
-                        onChange(state.copy(reminderAtMillis = next.toInstant().toEpochMilli()))
-                    },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
-                ) { Text("فعال‌سازی یادآور", style = MaterialTheme.typography.labelMedium, color = LocalGlassTokens.current.accent) }
             }
         }
     }
 }
 
+/** چیپ شبکهٔ ساعت/دقیقه: قرص هم‌اندازه با حالت انتخاب‌شدهٔ گرادیانی ملایم. */
 @Composable
-private fun TimeStepper(
-    label: String,
-    value: String,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit,
-    minusDescription: String,
-    plusDescription: String
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(4.dp))
-        StepArrow("−", minusDescription, onMinus)
-        Text(
-            value,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(min = 30.dp).padding(horizontal = 4.dp)
-        )
-        StepArrow("+", plusDescription, onPlus)
-    }
-}
-
-@Composable
-private fun StepArrow(label: String, description: String, onClick: () -> Unit) {
+private fun TimeDialChip(label: String, selected: Boolean, accent: Color, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val tokens = LocalGlassTokens.current
+    val bg = if (selected) accent else if (tokens.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.55f)
     Box(
-        Modifier
-            .size(32.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(LocalGlassTokens.current.accent.copy(alpha = 0.14f))
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .then(if (!selected) Modifier.clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.04f)) else Modifier)
             .clickable(onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = LocalGlassTokens.current.accent, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text(
+            label,
+            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
@@ -819,26 +1079,49 @@ private fun TableEditor(state: ComposerState, onChange: (ComposerState) -> Unit)
             }
         }
         state.tableRows.forEachIndexed { ri, row ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                cols.forEachIndexed { ci, _ ->
-                    GlassField(
-                        value = row.getOrNull(ci).orEmpty(),
-                        onValueChange = { v ->
-                            val rows = state.tableRows.map { it.toMutableList() }
-                            rows[ri][ci] = v
-                            onChange(state.copy(tableRows = rows.map { it.toList() }))
-                        },
-                        placeholder = "—",
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
+            GlassCard(cornerRadius = 16.dp, contentPadding = PaddingValues(10.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "ردیف ${Formatters.digits((ri + 1).toString(), true)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LocalGlassTokens.current.accent,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f)).clickable {
+                                onChange(state.copy(tableRows = state.tableRows.toMutableList().also { it.removeAt(ri) }))
+                            },
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Filled.Delete, contentDescription = "حذف ردیف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(17.dp)) }
+                    }
+                    cols.forEachIndexed { ci, col ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                col.label.ifBlank { "ستون ${ci + 1}" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(72.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            GlassField(
+                                value = row.getOrNull(ci).orEmpty(),
+                                onValueChange = { v ->
+                                    val rows = state.tableRows.map { it.toMutableList() }
+                                    while (rows[ri].size <= ci) rows[ri].add("")
+                                    rows[ri][ci] = v
+                                    onChange(state.copy(tableRows = rows.map { it.toList() }))
+                                },
+                                placeholder = col.type.title,
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
-                Box(
-                    Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).clickable {
-                        onChange(state.copy(tableRows = state.tableRows.toMutableList().also { it.removeAt(ri) }))
-                    },
-                    contentAlignment = Alignment.Center
-                ) { Icon(Icons.Filled.Delete, contentDescription = "حذف ردیف", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp)) }
             }
         }
     }
