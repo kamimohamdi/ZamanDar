@@ -23,7 +23,6 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.res.ResourcesCompat
-import androidx.core.graphics.drawable.IconCompat
 import ir.zamandar.app.MainActivity
 import ir.zamandar.app.R
 import ir.zamandar.app.ReminderReceiver
@@ -387,10 +386,6 @@ object ReminderNotifier {
             val showOccasion = settings.todayStyle != TodayStyle.DATE_ONLY && settings.todayShowOccasions
             val showReminders = settings.todayStyle == TodayStyle.FULL && settings.todayShowReminders
             val header = if (english) "Today · $jalaliDate" else "امروز · $jalaliDate"
-            // نشان تاریخ: به‌جای آیکون ساعت، عدد روز شمسی داخل دایره رسم می‌شود تا در نوار وضعیت و نمای اعلان دیده شود.
-            // ساعت واقعی نوار وضعیت متعلق به خود سیستم‌عامل است و برنامه‌ها نمی‌توانند آن را تغییر دهند؛ این نشانِ تاریخ
-            // مربوط به اعلان دائمی زمان‌دار است.
-            val dateGlyph = runCatching { dateGlyphBitmap(context, jd, settings) }.getOrNull()
             val views = RemoteViews(context.packageName, R.layout.notification_today).apply {
                 setTextViewText(R.id.today_title, header)
                 setTextViewText(R.id.today_gregorian, gregorian)
@@ -402,7 +397,6 @@ object ReminderNotifier {
                 setTextColor(R.id.today_occasion, occasionColor)
                 setTextColor(R.id.today_reminders, reminderColor)
                 setInt(R.id.today_icon, "setColorFilter", accent)
-                dateGlyph?.let { setImageViewBitmap(R.id.today_icon, it) }
                 setViewVisibility(R.id.today_gregorian, if (showGregorian) View.VISIBLE else View.GONE)
                 setViewVisibility(R.id.today_occasion, if (showOccasion) View.VISIBLE else View.GONE)
                 setViewVisibility(R.id.today_reminders, if (showReminders) View.VISIBLE else View.GONE)
@@ -423,7 +417,6 @@ object ReminderNotifier {
                 setTextColor(R.id.today_gregorian, secondary)
                 setTextColor(R.id.today_occasion, if (showOccasion) occasionColor else reminderColor)
                 setInt(R.id.today_icon, "setColorFilter", accent)
-                dateGlyph?.let { setImageViewBitmap(R.id.today_icon, it) }
                 setViewVisibility(R.id.today_gregorian, if (showGregorian) View.VISIBLE else View.GONE)
                 setViewVisibility(R.id.today_occasion, if (compactThird.isNotEmpty()) View.VISIBLE else View.GONE)
             }
@@ -439,6 +432,7 @@ object ReminderNotifier {
                 .setCustomBigContentView(views)
                 .setContentTitle(header)
                 .setContentText(occasionText.substringBefore("\n") + " · " + remindersText)
+                .setSmallIcon(R.drawable.ic_notification)
                 .setOngoing(true)
                 .setSilent(true)
                 .setOnlyAlertOnce(true)
@@ -450,11 +444,7 @@ object ReminderNotifier {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setContentIntent(contentIntent)
                 .setTicker(null)
-            if (dateGlyph != null) {
-                builder.setSmallIcon(IconCompat.createWithBitmap(dateGlyph))
-            } else {
-                builder.setSmallIcon(R.drawable.ic_notification)
-            }
+            builder.setSmallIcon(R.drawable.ic_notification)
             // تصویر تاریخ روز (دایره + عدد با فونت انتخابی کاربر) به‌عنوان تصویر بزرگ اعلان دائمی
             runCatching { dateBadgeBitmap(context, jd, accent, settings) }.getOrNull()?.let { badge ->
                 builder.setLargeIcon(badge)
@@ -510,48 +500,6 @@ object ReminderNotifier {
         val fa = "۰۱۲۳۴۵۶۷۸۹"
         return day.toString().map { fa[it - '0'] }.joinToString("")
     }
-
-    /**
-     * نشان تک‌رنگ تاریخ برای آیکون کوچک اعلان: دایرهٔ سفید توپر که عدد روز (بدون صفر پیشوند) به‌صورت حفرهٔ شفاف
-     * داخل آن درآمده است. سیستم رنگ آیکون کوچک را خودش با رنگ نوار وضعیت اعمال می‌کند و چون زمینه شفاف است،
-     * فقط دایره و عدد دیده می‌شوند؛ عدد از داخل دایره «بریده» می‌شود تا در هر دو زمینهٔ روشن و تیره خوانا باشد.
-     */
-    private fun dateGlyphBitmap(context: Context, day: Int, settings: AppSettings): Bitmap? = runCatching {
-        val size = 192
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFFFFF.toInt()
-            style = Paint.Style.FILL
-        }
-        canvas.drawCircle(size / 2f, size / 2f, size / 2f - 4f, disc)
-        val usePersian = settings.showPersianDigits
-        val number = if (usePersian) toPersianDay(day) else day.toString()
-        val family = when (settings.persianFont) {
-            "system", "sans", "پیش‌فرض سیستم" -> "sans-serif"
-            "سریف", "serif" -> "serif"
-            "مونو", "mono", "monospace" -> "monospace"
-            else -> "vazirmatn"
-        }
-        val chosen = runCatching {
-            when (family) {
-                "vazirmatn" -> ResourcesCompat.getFont(context, R.font.vazirmatn_bold)
-                else -> Typeface.create(family, Typeface.BOLD)
-            }
-        }.getOrNull()
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFFFFF.toInt()
-            // فضای کافی حاشیه تا عدد در برش دایره‌ای آیکون کوچک گم نشود
-            textSize = if (day >= 10) size * 0.68f else size * 0.78f
-            textAlign = Paint.Align.CENTER
-            typeface = chosen ?: Typeface.create("sans-serif-black", Typeface.BOLD)
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-        }
-        val fm = textPaint.fontMetrics
-        val baseline = size / 2f - (fm.ascent + fm.descent) / 2f
-        canvas.drawText(number, size / 2f, baseline, textPaint)
-        bitmap
-    }.getOrNull()
 
     private fun toPersianCount(n: Int): String = formatPersianDigits(n.toString())
 
