@@ -148,6 +148,39 @@ class ZamanViewModel(app: Application) : AndroidViewModel(app) {
         refreshReminderAlarms()
     }
 
+    /**
+     * اعمال ویرایش یک وام به‌صورت یک عملیات ترتیبی: اول رکوردهای تغییریافته ذخیره و زنگ‌هایشان دوباره تنظیم
+     * می‌شوند، سپس اقساط مازاد (فقط پرداخت‌نشده‌ها) با زنگ و پیوست پاک می‌شوند. در پایان اعلان امروز یک‌بار
+     * هم‌گام می‌شود تا نه اعلان قدیمی بماند و نه آماری لحظه‌ای نادرست نشان داده شود.
+     */
+    fun applyLoanEdit(saved: List<Entry>, removedIds: List<String>) = viewModelScope.launch {
+        if (saved.isEmpty() && removedIds.isEmpty()) return@launch
+        val now = System.currentTimeMillis()
+        val app = getApplication<Application>()
+        runCatching {
+            // ابتدا همهٔ تغییرات در یک تراکنش پایگاه داده ذخیره می‌شوند؛ خروجی دقیقاً ردیف‌های حذف‌شده است.
+            val deleted = entriesRepo.applyLoanChanges(saved, removedIds.toSet())
+            val files = mutableListOf<String>()
+            deleted.forEach { e ->
+                ReminderNotifier.cancel(app, e.id)
+                ReminderNotifier.dismiss(app, e.id)
+                files += e.attachments.map { it.storedPath }.filter { it.isNotBlank() }
+            }
+            deleteLocalAttachments(files)
+            // سپس زنگ‌های ردیف‌های باقی‌مانده/جدید بر اساس وضعیت تازه تنظیم می‌شوند.
+            val s = settingsRepo.snapshot()
+            saved.forEach { raw ->
+                val e = raw.copy(createdMillis = if (raw.createdMillis == 0L) now else raw.createdMillis, updatedMillis = now)
+                ReminderNotifier.cancel(app, e.id)
+                val at = e.reminderAtMillis
+                if (at != null && !e.reminderDone && !e.done) {
+                    ReminderNotifier.nextTrigger(e, now)?.let { next -> ReminderNotifier.scheduleReminder(app, e.id, e.title, next, s) }
+                }
+            }
+        }
+        refreshReminderAlarms()
+    }
+
     /** حذف فایل‌های پیوست فقط اگر داخل پوشه اختصاصی برنامه (filesDir) باشند */
     private fun deleteLocalAttachments(paths: List<String>) {
         val base = getApplication<Application>().filesDir.absoluteFile

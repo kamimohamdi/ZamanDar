@@ -171,7 +171,7 @@ object AppUpdater {
     fun startDownload(context: Context, version: String, apkUrl: String, expectedSha256: String? = null, expectedSize: Long? = null) {
         // بدون اثر انگشت رسمی، سلامت فایل قابل تأیید نیست؛ دانلود بدون آن شروع نمی‌شود.
         val expectedSha = UpdateIntegrity.normalizeSha256(expectedSha256)
-            ?: throw IOException("اطلاعات صحت‌سنجی (SHA-256) این انتشار در دسترس نیست؛ فایل را از صفحه رسمی گیت‌هاب دانلود کن.")
+            ?: throw IOException("اطلاعات صحت‌سنجی (SHA-256) این به‌روزرسانی در دسترس نیست؛ کمی بعد دوباره بررسی کن.")
         clearDownload(context)
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val request = DownloadManager.Request(Uri.parse(apkUrl))
@@ -202,12 +202,12 @@ object AppUpdater {
     private fun failureMessage(reason: Int): String = when (reason) {
         DownloadManager.ERROR_INSUFFICIENT_SPACE -> "حافظه گوشی برای ذخیره فایل نصب کافی نیست؛ کمی حافظه خالی کن و دوباره تلاش کن."
         DownloadManager.ERROR_DEVICE_NOT_FOUND -> "حافظه ذخیره‌سازی پیدا نشد؛ دوباره تلاش کن."
-        DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "سرور گیت‌هاب فایل را نداد (احتمالاً موقت است)؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن."
+        DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "سرور به‌روزرسانی فایل را نداد (احتمالاً موقت است)؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن."
         DownloadManager.ERROR_HTTP_DATA_ERROR -> "دریافت فایل از سرور وسط راه قطع شد؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن."
         DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "فایل قبلی هنوز پاک نشده؛ یک لحظه بعد دوباره تلاش کن."
         DownloadManager.ERROR_CANNOT_RESUME -> "دانلود قبلی از سر گرفته نشد؛ دوباره تلاش کن."
-        DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "سرور گیت‌هاب مسیر دانلود را بیش از حد تغییر داد؛ کمی بعد یا با اتصال اینترنت دیگر دوباره تلاش کن."
-        DownloadManager.ERROR_UNKNOWN -> "دانلود ناموفق بود (خطای نامشخص DownloadManager)؛ دوباره تلاش کن و اگر تکرار شد از صفحه رسمی گیت‌هاب با مرورگر دانلود کن."
+        DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "سرور به‌روزرسانی مسیر دانلود را بیش از حد تغییر داد؛ کمی بعد یا با اتصال اینترنت دیگر دوباره تلاش کن."
+        DownloadManager.ERROR_UNKNOWN -> "دانلود ناموفق بود؛ دوباره تلاش کن و اگر تکرار شد برنامه را ببند و باز کن."
         else -> "دانلود ناموفق بود (کد " + reason + ")؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن."
     }
 
@@ -294,7 +294,7 @@ object AppUpdater {
         if (expectedSize != null && file.length() != expectedSize) {
             return UpdateDownload.Problem(
                 version,
-                "فایل دانلودشده کامل نیست؛ حجم آن (" + formatMegabytes(file.length()) + " مگابایت) با فایل رسمی گیت‌هاب (" + formatMegabytes(expectedSize) + " مگابایت) نمی‌خواند. فایل ناقص قابل نصب نیست؛ دوباره دانلودش کن.",
+                "فایل دانلودشده کامل نیست؛ حجم آن (" + formatMegabytes(file.length()) + " مگابایت) با حجم رسمی به‌روزرسانی (" + formatMegabytes(expectedSize) + " مگابایت) نمی‌خواند. فایل ناقص قابل نصب نیست؛ دوباره دانلودش کن.",
             )
         }
         // ۲) اثر انگشت SHA-256 کل فایل روی گوشی باید دقیقاً با digest رسمی انتشار یکی باشد.
@@ -303,14 +303,14 @@ object AppUpdater {
         if (actualSha != expectedSha) {
             return UpdateDownload.Problem(
                 version,
-                "فایل دانلودشده با فایل رسمی گیت‌هاب یکسان نیست (اثر انگشت SHA-256 آن نمی‌خواند)؛ احتمالاً دانلود ناقص یا خراب بوده. دوباره دانلودش کن؛ اگر باز هم تکرار شد از صفحه انتشارها با مرورگر دانلود کن.",
+                "فایل دانلودشده با فایل رسمی به‌روزرسانی یکسان نیست (اثر انگشت SHA-256 آن نمی‌خواند)؛ احتمالاً دانلود ناقص یا خراب بوده. دوباره دانلودش کن.",
             )
         }
         // ۳) حالا که سلامت فایل تأیید شد، بسته بودن، امضا و نسخه هم بررسی می‌شود.
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
         val parsed: PackageInfo? = try { pm.getPackageArchiveInfo(file.absolutePath, flags) } catch (e: Exception) { null }
-        val archive: PackageInfo = parsed ?: return UpdateDownload.Problem(version, "فایل دانلودشده یک بسته نصبی معتبر نیست؛ احتمالاً فایل خراب است. دوباره دانلودش کن؛ اگر باز هم تکرار شد از صفحه انتشارها با مرورگر دانلود کن.")
+        val archive: PackageInfo = parsed ?: return UpdateDownload.Problem(version, "فایل دانلودشده یک بسته نصبی معتبر نیست؛ احتمالاً فایل خراب است. دوباره دانلودش کن.")
         if (archive.packageName != context.packageName) {
             return UpdateDownload.Problem(version, "این فایل مربوط به برنامه زمان‌دار نیست؛ آن را نصب نکن.", ProblemKind.SIGNATURE)
         }

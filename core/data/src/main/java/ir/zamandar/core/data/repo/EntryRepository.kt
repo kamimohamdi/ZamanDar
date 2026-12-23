@@ -58,6 +58,37 @@ class EntryRepository(context: Context) {
         refresh()
     }
 
+    /**
+     * اعمال اتمی ویرایش یک وام: ذخیرهٔ ردیف‌های ویرایش‌شده و حذف اقساط مازاد در یک تراکنش.
+     * حذف فقط برای ردیف‌های done=0 انجام می‌شود تا سابقهٔ پرداخت‌شده هرگز از دست نرود.
+     * خروجی، ردیف‌های واقعاً حذف‌شده (برای لغو زنگ‌ها و پاک‌کردن پیوست‌ها) است.
+     */
+    suspend fun applyLoanChanges(saved: List<Entry>, removedIds: Set<String>): List<Entry> = withContext(Dispatchers.IO) {
+        val d = db()
+        val deleted = mutableListOf<Entry>()
+        d.beginTransaction()
+        try {
+            for (entry in saved) {
+                val e = entry.copy(createdMillis = if (entry.createdMillis == 0L) System.currentTimeMillis() else entry.createdMillis)
+                d.insertWithOnConflict("entries", null, e.toValues(), android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            if (removedIds.isNotEmpty()) {
+                val candidates = mutableListOf<Entry>()
+                d.rawQuery("SELECT * FROM entries", null).use { c -> while (c.moveToNext()) candidates += c.toEntry() }
+                for (old in candidates) {
+                    if (old.id in removedIds && !old.done) {
+                        d.delete("entries", "id = ? AND done = 0", arrayOf(old.id))
+                        d.delete("attachments", "entryId = ?", arrayOf(old.id))
+                        deleted += old
+                    }
+                }
+            }
+            d.setTransactionSuccessful()
+        } finally { d.endTransaction() }
+        refresh()
+        deleted
+    }
+
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         db().delete("entries", null, null)
         refresh()

@@ -332,6 +332,8 @@ fun ZamanRoot(vm: ZamanViewModel) {
                                 onAddEntries = { list -> vm.saveEntries(list) },
                                 onSaveEntry = { vm.saveEntry(it) },
                                 onDeleteEntry = { vm.deleteEntries(listOf(it)) },
+                                onApplyLoanEdit = { saved, removed -> vm.applyLoanEdit(saved, removed) },
+                                onDeleteLoan = { rows -> vm.deleteEntries(rows) },
                                 onEditTemplate = { editingTemplateId = openLedger.id; showTemplateEditor = true },
                                 onOpenEntry = { composer = ComposerState.from(it) },
                                 is24h = settings.timeFormat24h,

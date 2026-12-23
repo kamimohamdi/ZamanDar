@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -90,6 +91,8 @@ fun LoanDocumentScreen(
     onDeleteEntry: (Entry) -> Unit,
     onEditTemplate: () -> Unit,
     onOpenEntry: (Entry) -> Unit,
+    onApplyLoanEdit: (save: List<Entry>, removedIds: List<String>) -> Unit = { _, _ -> },
+    onDeleteLoan: (List<Entry>) -> Unit = {},
     modifier: Modifier = Modifier,
     onAddGeneralReminder: () -> Unit = {},
     is24h: Boolean = true
@@ -101,6 +104,8 @@ fun LoanDocumentScreen(
     var category by rememberSaveable { mutableStateOf("همه") }
     var expandedLoan by rememberSaveable { mutableStateOf<String?>(null) }
     var showNewLoan by remember { mutableStateOf(false) }
+    var editingLoanId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingLoanId by rememberSaveable { mutableStateOf<String?>(null) }
     val categories = remember(groups) { groups.map { it.category }.distinct() }
     val visible = if (category == "همه") groups else groups.filter { it.category == category }
     val (remaining, total, paidCount) = remember(groups) { LoanInsights.totals(groups) }
@@ -237,6 +242,8 @@ fun LoanDocumentScreen(
                         },
                         onEditInstallment = { onOpenEntry(it) },
                         onOpenEntry = onOpenEntry,
+                        onEditLoan = { editingLoanId = group.id },
+                        onDeleteLoan = { deletingLoanId = group.id },
                         onToggleReminder = { e ->
                             val updated = if (e.reminderAtMillis != null) e.copy(reminderAtMillis = null, reminderDone = false)
                             else e.copy(reminderAtMillis = LoanInsights.suggestedReminderMillis(e, now), reminderDone = false, done = false)
@@ -282,7 +289,7 @@ fun LoanDocumentScreen(
 
     // state مشترک برای انتخاب یادآور هر قسط
     if (showNewLoan) {
-        NewLoanDialog(
+        LoanEditorDialog(
             template = template,
             persianDigits = persianDigits,
             onDismiss = { showNewLoan = false },
@@ -292,6 +299,94 @@ fun LoanDocumentScreen(
                 showNewLoan = false
             }
         )
+    }
+    // ویرایش و حذف وام: کلید پایدار، حتی وقتی گروه پس از ذخیره تغییر می‌کند، فرم درست را باز نگه می‌دارد.
+    val editingLoan = editingLoanId?.let { id -> groups.firstOrNull { it.id == id } }
+    if (editingLoan != null) {
+        key("loan_edit_" + editingLoan.id) {
+            LoanEditorDialog(
+                template = template,
+                persianDigits = persianDigits,
+                initial = editingLoan,
+                onDismiss = { editingLoanId = null },
+                onCreate = { draft ->
+                    val plan = LoanInsights.editPlan(editingLoan, draft)
+                    if (plan != null) {
+                        onApplyLoanEdit(plan.save, plan.removeIds)
+                        editingLoanId = null
+                    }
+                }
+            )
+        }
+    }
+    val deletingLoan = deletingLoanId?.let { id -> groups.firstOrNull { it.id == id } }
+    if (deletingLoan != null) {
+        DeleteLoanDialog(
+            group = deletingLoan,
+            persianDigits = persianDigits,
+            tint = tint,
+            onDismiss = { deletingLoanId = null },
+            onConfirm = {
+                if (expandedLoan == deletingLoan.id) expandedLoan = null
+                onDeleteLoan(deletingLoan.installments)
+                deletingLoanId = null
+            }
+        )
+    }
+}
+
+/** تأیید حذف کامل وام؛ فقط این وام (همهٔ اقساط، پرداخت‌ها و یادآورهایش) حذف می‌شود و سایر اسناد دست‌نخورده می‌مانند. */
+@Composable
+private fun DeleteLoanDialog(
+    group: LoanGroup,
+    persianDigits: Boolean,
+    tint: Color,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val danger = Color(0xFFD9534F)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).clickable(onClick = onDismiss).padding(horizontal = 18.dp, vertical = 28.dp), contentAlignment = Alignment.Center) {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().clickable(enabled = false, onClick = {}),
+                cornerRadius = 26.dp, alpha = 0.98f, tint = MaterialTheme.colorScheme.surface,
+                contentPadding = PaddingValues(18.dp)
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBubble(icon = ZamanIcons.forName("coins"), tint = danger, size = 42.dp, iconSize = 20.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("حذف وام «${group.name}»؟", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Text("این کار قابل بازگشت نیست", style = MaterialTheme.typography.labelSmall, color = danger)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "همهٔ ${Formatters.digits(group.installments.size.toString(), persianDigits)} قسط این وام، شامل ${Formatters.digits(group.paidCount.toString(), persianDigits)} قسط پرداخت‌شده و ${Formatters.digits(group.remainingCount.toString(), persianDigits)} قسط باقی‌مانده، به‌همراه یادآورها و پیوست‌هایشان برای همیشه حذف می‌شوند.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "وام‌ها و اسناد دیگر دست‌نخورده می‌مانند.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GlassPill(onClick = onDismiss, tint = tint, modifier = Modifier.weight(1f), selected = true, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)) {
+                            Text("انصراف", style = MaterialTheme.typography.labelMedium, color = tint, fontWeight = FontWeight.Bold)
+                        }
+                        GradientButton(
+                            text = "حذف کامل وام",
+                            onClick = onConfirm,
+                            height = 48.dp,
+                            colors = listOf(danger, Color(0xFFB93B37)),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -326,6 +421,8 @@ private fun LoanCard(
     onToggleInstallment: (Entry) -> Unit,
     onEditInstallment: (Entry) -> Unit,
     onOpenEntry: (Entry) -> Unit,
+    onEditLoan: () -> Unit,
+    onDeleteLoan: () -> Unit,
     onToggleReminder: (Entry) -> Unit
 ) {
     val next = group.nextDue
@@ -340,6 +437,24 @@ private fun LoanCard(
                     Text(if (group.lender.isBlank()) "وام‌دهنده ثبت نشده" else group.lender, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 TagChip(group.category, tint = tint)
+            }
+            Spacer(Modifier.height(8.dp))
+            // ویرایش و حذف برای «هر وام» مستقل از قالب است؛ حتی اگر سند داخلی باشد کاربر می‌تواند وام‌های خودش را مدیریت کند.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlassPill(onClick = onEditLoan, tint = tint, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Edit, contentDescription = "ویرایش وام ${group.name}", tint = tint, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("ویرایش وام", style = MaterialTheme.typography.labelSmall, color = tint, fontWeight = FontWeight.Bold)
+                    }
+                }
+                GlassPill(onClick = onDeleteLoan, tint = Color(0xFFD9534F), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Delete, contentDescription = "حذف وام ${group.name}", tint = Color(0xFFD9534F), modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("حذف وام", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD9534F), fontWeight = FontWeight.Bold)
+                    }
+                }
             }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -503,28 +618,33 @@ private fun persianDateTime(millis: Long, persianDigits: Boolean, is24h: Boolean
     return Formatters.digits(PersianCalendar.formatJalali(z.toLocalDate().toEpochDay()), persianDigits) + " " + Formatters.formatTime(z.hour, z.minute, is24h, persianDigits)
 }
 
-/** فرم ثبت وام جدید: اقلام اصلی وام + انتخاب دسته + انتخابگر تاریخ شمسی اولین قسط + پیش‌نمایش مبلغ قسط */
+/** فرم ثبت یا ویرایش وام: اقلام اصلی وام + انتخاب دسته + انتخابگر تاریخ شمسی اولین قسط + پیش‌نمایش مبلغ قسط */
 @Composable
-private fun NewLoanDialog(
+private fun LoanEditorDialog(
     template: Template,
     persianDigits: Boolean,
+    initial: LoanGroup? = null,
     onDismiss: () -> Unit,
     onCreate: (LoanDraft) -> Unit
 ) {
     val tint = Color(EntryFormat.parseColor(template.colorHex))
     val tokens = LocalGlassTokens.current
-    var name by remember { mutableStateOf("") }
-    var lender by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(LoanGroup.categories.first()) }
-    var customCategory by remember { mutableStateOf("") }
-    var principal by remember { mutableStateOf("") }
-    var installment by remember { mutableStateOf("") }
-    var count by remember { mutableStateOf("12") }
-    var firstDue by remember { mutableStateOf(PersianCalendar.todayEpochDay()) }
-    var note by remember { mutableStateOf("") }
-    var remind by remember { mutableStateOf(true) }
+    val editing = initial != null
+    fun whole(value: Double): String = if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var lender by remember { mutableStateOf(initial?.lender.orEmpty()) }
+    var category by remember { mutableStateOf(initial?.category?.takeIf { it in LoanGroup.categories } ?: LoanGroup.categories.first()) }
+    var customCategory by remember { mutableStateOf(initial?.category?.takeIf { it !in LoanGroup.categories }.orEmpty()) }
+    var principal by remember { mutableStateOf(initial?.principal?.let(::whole).orEmpty()) }
+    var installment by remember { mutableStateOf(initial?.installmentAmount?.takeIf { it > 0.0 }?.let(::whole).orEmpty()) }
+    var count by remember { mutableStateOf(initial?.count?.toString() ?: "12") }
+    var firstDue by remember { mutableStateOf(initial?.installments?.minOfOrNull { it.dateEpochDay } ?: PersianCalendar.todayEpochDay()) }
+    var note by remember { mutableStateOf(initial?.note.orEmpty()) }
+    var remind by remember { mutableStateOf(initial?.installments?.filter { !it.done }?.any { it.reminderAtMillis != null } ?: true) }
     var showDate by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val minCount = remember(initial) { initial?.let { LoanInsights.minimumEditableCount(it) } ?: 1 }
+    val keptPaid = initial?.paidCount ?: 0
 
     fun parse(raw: String): Double = Formatters.toLatinDigits(raw).replace(",", "").replace("٬", "").replace(" ", "").toDoubleOrNull() ?: 0.0
 
@@ -542,8 +662,8 @@ private fun NewLoanDialog(
                         IconBubble(icon = ZamanIcons.forName("coins"), tint = tint, size = 40.dp, iconSize = 19.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("ثبت وام جدید", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Text("مشخصات وام را وارد کن؛ اقساط خودکار ساخته می‌شوند", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (editing) "ویرایش وام" else "ثبت وام جدید", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Text(if (editing) "مشخصات و اقساط را به‌روز کن؛ سابقهٔ پرداخت حفظ می‌شود" else "مشخصات وام را وارد کن؛ اقساط خودکار ساخته می‌شوند", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Box(Modifier.size(30.dp).clip(CircleShape).background(tint.copy(alpha = 0.12f)).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
                             Icon(Icons.Filled.Close, contentDescription = "بستن", tint = tint, modifier = Modifier.size(17.dp))
@@ -556,7 +676,7 @@ private fun NewLoanDialog(
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         LoanGroup.categories.forEach { c ->
                             val selected = category == c
-                            GlassPill(selected = selected, tint = tint, onClick = { category = c }, contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)) {
+                            GlassPill(selected = selected, tint = tint, onClick = { category = c; error = null }, contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)) {
                                 Text(c, style = MaterialTheme.typography.labelSmall, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
                             }
                         }
@@ -569,10 +689,10 @@ private fun NewLoanDialog(
                             LoanField("مبلغ کل وام (تومان)", principal, { principal = it; error = null }, "مثلاً ۱۲۰٬۰۰۰٬۰۰۰", number = true)
                         }
                         Column(Modifier.weight(1f)) {
-                            LoanField("تعداد اقساط", count, { count = it; error = null }, "۱۲", number = true)
+                            LoanField(if (editing) "تعداد کل اقساط" else "تعداد اقساط", count, { count = it; error = null }, "۱۲", number = true)
                         }
                     }
-                    LoanField("مبلغ هر قسط (اختیاری)", installment, { installment = it }, "خالی بگذار تا خودکار حساب شود", number = true)
+                    LoanField("مبلغ هر قسط (اختیاری)", installment, { installment = it; error = null }, "خالی بگذار تا خودکار حساب شود", number = true)
                     LabelText("تاریخ اولین قسط")
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassPill(selected = true, tint = tint, onClick = { showDate = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)) {
@@ -592,12 +712,25 @@ private fun NewLoanDialog(
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f).clickable { remind = !remind }) {
                             Text("یادآور پرداخت هر قسط", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-                            Text("۹ صبح روز سررسید هر قسط (اقساط آینده)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (editing) "۹ صبح روز سررسید اقساط پرداخت‌نشده (برای تاریخ‌های آینده)" else "۹ صبح روز سررسید هر قسط (اقساط آینده)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     val principalValue = parse(principal)
                     val countValue = parse(count).toInt()
                     val each = LoanInsights.installmentAmountFor(principalValue, countValue, parse(installment))
+                    if (editing && initial != null) {
+                        Spacer(Modifier.height(4.dp))
+                        GlassCard(cornerRadius = 16.dp, tint = tint, alpha = 0.15f, contentPadding = PaddingValues(10.dp)) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text("ویرایش امن سابقهٔ پرداخت", style = MaterialTheme.typography.labelSmall, color = tint, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (keptPaid > 0) "${Formatters.digits(keptPaid.toString(), persianDigits)} قسط پرداخت‌شده با مبلغ، تاریخ سررسید و تاریخ پرداخت اصلی دست‌نخورده می‌ماند؛ مبلغ و تاریخ اقساط پرداخت‌نشده طبق مقادیر بالا به‌روز می‌شود."
+                                    else "با تغییر مبلغ، تعداد یا تاریخ شروع، اقساط پرداخت‌نشده به‌روز و در صورت کاهش تعداد، فقط اقساط آخر حذف می‌شوند.",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                     if (name.isNotBlank() && each > 0.0 && countValue > 0) {
                         Spacer(Modifier.height(4.dp))
                         GlassCard(cornerRadius = 16.dp, tint = tint, alpha = 0.18f, contentPadding = PaddingValues(10.dp)) {
@@ -606,7 +739,7 @@ private fun NewLoanDialog(
                                 Text("${Formatters.digits(countValue.toString(), persianDigits)} قسط ماهانه · هر قسط ${Formatters.formatMoney(each, "تومان", persianDigits)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                                 val last = LoanInsights.addJalaliMonths(firstDue, countValue - 1)
                                 Text("از ${Formatters.digits(PersianCalendar.formatJalali(firstDue), persianDigits)} تا ${Formatters.digits(PersianCalendar.formatJalali(last), persianDigits)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("جمع کل بازپرداخت: ${Formatters.formatMoney(each * countValue, "تومان", persianDigits)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text((if (editing) "جمع اقساط جدید (بدون سابقهٔ پرداخت‌شده): " else "جمع کل بازپرداخت: ") + Formatters.formatMoney(each * countValue, "تومان", persianDigits), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -616,7 +749,7 @@ private fun NewLoanDialog(
                     }
                     Spacer(Modifier.height(10.dp))
                     GradientButton(
-                        text = "ساخت وام و جدول اقساط",
+                        text = if (editing) "ذخیره تغییرات وام" else "ساخت وام و جدول اقساط",
                         onClick = {
                             val n = name.trim()
                             val principalValue2 = parse(principal)
@@ -626,6 +759,8 @@ private fun NewLoanDialog(
                                 n.isEmpty() -> "نام وام را بنویس."
                                 principalValue2 <= 0.0 -> "مبلغ کل وام را درست وارد کن."
                                 countValue2 !in 1..360 -> "تعداد اقساط باید بین ۱ تا ۳۶۰ باشد."
+                                countValue2 < minCount -> "تعداد اقساط نمی‌تواند کمتر از ${Formatters.digits(minCount.toString(), persianDigits)} باشد؛ اقساط پرداخت‌شده باید حفظ شوند."
+                                parse(installment) < 0.0 -> "مبلغ هر قسط نمی‌تواند منفی باشد."
                                 else -> null
                             }
                             if (error == null) {

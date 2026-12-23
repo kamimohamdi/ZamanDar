@@ -48,6 +48,14 @@ data class LoanGroup(
     }
 }
 
+/** نتیجه ویرایش یک وام: رکوردهای به‌روزشده/تازه برای ذخیره و شناسه‌های اقساط حذف‌شده */
+data class LoanEditPlan(
+    val save: List<Entry>,
+    val removeIds: List<String>,
+    val keptPaidCount: Int,
+    val addedCount: Int
+)
+
 /**
  * منطق خالص سند وام هوشمند: ساخت جدول اقساط با تقویم شمسی، گروه‌بندی اقساط هر وام،
  * محاسبه بدهی باقی‌مانده و علامت‌زدن پرداخت. اقساط مثل هر ثبت دیگری در پایگاه داده ذخیره می‌شوند.
@@ -155,6 +163,165 @@ object LoanInsights {
         }
     }
 
+    /**
+     * رکوردهای قسط پرداخت‌نشده را با مشخصات تازهٔ وام هم‌گام می‌کند. رکوردهای موجود (شناسه، پیوست‌ها و
+     * تاریخ ایجاد) حفظ می‌شوند تا پرداخت‌های انجام‌شده و یادآورهای سفارشی از دست نروند.
+     */
+    private fun unpaidEntry(
+        templateId: String?,
+        existing: Entry?,
+        id: String,
+        loanId: String,
+        number: Int,
+        count: Int,
+        name: String,
+        lender: String,
+        category: String,
+        note: String,
+        principal: Double,
+        amount: Double,
+        due: Long,
+        remind: Boolean,
+        keepReminder: Boolean,
+        nowMillis: Long,
+        zone: ZoneId
+    ): Entry {
+        val base = existing ?: Entry(
+            id = id, templateId = templateId, title = "", icon = "coins",
+            colorHex = templateId?.let { "#1E9BB8" } ?: "#1E9BB8", dateEpochDay = due,
+            createdMillis = nowMillis + number, updatedMillis = nowMillis,
+            amount = amount, unit = "تومان"
+        )
+        val dueReminder = if (remind) dueReminderMillis(due, zone).takeIf { it > nowMillis + 30_000L } else null
+        // یادآور سفارشی فقط وقتی حفظ می‌شود که هم شمارهٔ قسط و هم تاریخ سررسیدش تغییر نکرده باشد.
+        // اگر یادآور خاموش بوده و کاربر دوباره آن را روشن نکرده باشد، خاموش می‌ماند.
+        val reminder = when {
+            !remind -> null
+            keepReminder && existing != null -> existing.reminderAtMillis
+            else -> dueReminder
+        }
+        val sameReminder = keepReminder && existing != null && existing.reminderAtMillis == reminder
+        val merged = withFields(
+            base.copy(
+                title = Formatters.toPersianDigits("قسط $number از $count · $name"),
+                dateEpochDay = due,
+                updatedMillis = nowMillis,
+                shortText = lender,
+                richText = note,
+                amount = amount,
+                category = category,
+                tags = listOf("وام", category),
+                reminderAtMillis = reminder,
+                reminderDone = if (sameReminder && reminder != null) existing!!.reminderDone else false,
+                done = false,
+                recurrence = Recurrence.NONE
+            ),
+            mapOf(
+                F_LOAN_ID to loanId, F_LOAN_NAME to name, F_LENDER to lender, F_CATEGORY to category,
+                F_NOTE to note, F_NUMBER to number.toString(), F_COUNT to count.toString(),
+                F_PRINCIPAL to principal.toLong().toString(), F_PAID_AT to "", F_PAID_AMOUNT to ""
+            )
+        )
+        return merged
+    }
+
+    /** کمینهٔ تعداد اقساط مجاز برای ویرایش: اقساط پرداخت‌شده و شمارهٔ آن‌ها هرگز حذف نمی‌شوند */
+    fun minimumEditableCount(group: LoanGroup): Int {
+        val numbered = group.installments.sortedWith(compareBy<Entry> { it.dateEpochDay }.thenBy { it.createdMillis })
+        val paid = numbered.mapIndexedNotNull { index, e -> if (e.done) numberOf(e, index) else null }
+        return maxOf(paid.size, paid.maxOrNull() ?: 0, 1)
+    }
+
+    /**
+     * برنامهٔ ویرایش وام: مشخصات (نام، وام‌دهنده، دسته، توضیح، مبلغ کل، مبلغ قسط، تعداد و تاریخ اولین قسط)
+     * روی همهٔ اقساط اعمال می‌شود؛ اما اقساط پرداخت‌شده با مبلغ، سررسید و تاریخ پرداخت تاریخی خود دست‌نخورده
+     * می‌مانند. اقساط پرداخت‌نشده با همان شناسه به‌روز می‌شوند، اقساط تازه با شماره‌های بعدی ساخته می‌شوند و
+     * اقساط مازادِ حذف‌شده در removeIds برمی‌گردند تا رابط کاربری آن‌ها را همراه با زنگ‌ها پاک کند.
+     * اگر تعداد درخواستی کمتر از سهم اقساط پرداخت‌شده باشد، null برمی‌گرداند.
+     */
+    fun editPlan(
+        group: LoanGroup,
+        draft: LoanDraft,
+        nowMillis: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault()
+    ): LoanEditPlan? {
+        val count = draft.installmentCount
+        if (count !in 1..360 || count < minimumEditableCount(group)) return null
+        val principal = draft.principal.coerceAtLeast(0.0)
+        val amount = installmentAmountFor(principal, count, draft.installmentAmount)
+        if (amount <= 0.0) return null
+        val loanId = group.id
+        val name = draft.name.trim()
+        val lender = draft.lender.trim()
+        val category = draft.category.trim().ifBlank { "سایر" }
+        val note = draft.note.trim()
+        val ordered = group.installments.sortedWith(compareBy<Entry> { it.dateEpochDay }.thenBy { it.createdMillis })
+        val numbered = ordered.mapIndexed { index, e -> numberOf(e, index) to e }
+        val originalNumbers = numbered.associate { it.second.id to it.first }
+        val allIds = group.installments.map { it.id }.toSet()
+        val paidByNo = numbered.filter { it.second.done }.groupBy { it.first }.mapValues { it.value.first().second }
+        val dueByNo = (1..count).associateWith { addJalaliMonths(draft.firstDueEpochDay, it - 1) }
+        val addedIds = mutableSetOf<String>()
+        var nextSuffix = 1
+        val save = mutableListOf<Entry>()
+        val keepIds = mutableSetOf<String>()
+        // فقط اقساط پرداخت‌نشدهٔ واقع در بازهٔ شماره‌های ۱ تا count قابل استفادهٔ مجدد هستند؛
+        // اقساطِ بالاتر از count جدید باید حذف شوند و هرگز به شماره‌ای پایین‌تر منتقل نمی‌شوند.
+        val editable = numbered.filter { !it.second.done && it.first <= count }.map { it.second }
+            .sortedWith(compareBy<Entry> { originalNumbers[it.id] ?: 0 }.thenBy { it.dateEpochDay }.thenBy { it.createdMillis }).toMutableList()
+        var added = 0
+        for (number in 1..count) {
+            val paid = paidByNo[number]
+            if (paid != null) {
+                val merged = withFields(
+                    paid.copy(
+                        title = Formatters.toPersianDigits("قسط $number از $count · $name"),
+                        updatedMillis = nowMillis,
+                        shortText = lender,
+                        richText = note,
+                        category = category,
+                        tags = listOf("وام", category),
+                        // یادآور قسط پرداخت‌شده فقط اگر یادآور سفارشی/فعال باشد و کاربر آن را خاموش نکرده باشد حفظ می‌شود؛
+                        // یادآور پیش‌فرضِ گذشته (۹ صبح سررسید) روی ردیف تسویه‌شده دیگر کاربردی ندارد.
+                        reminderAtMillis = paid.reminderAtMillis?.takeIf { draft.remind && it > nowMillis }
+                    ),
+                    mapOf(
+                        F_LOAN_ID to loanId, F_LOAN_NAME to name, F_LENDER to lender, F_CATEGORY to category,
+                        F_NOTE to note, F_NUMBER to number.toString(), F_COUNT to count.toString(),
+                        F_PRINCIPAL to principal.toLong().toString()
+                    )
+                )
+                keepIds += paid.id
+                save += merged
+                continue
+            }
+            // اگر کاربر تاریخ شروع را جلو/عقب ببرد، قسط‌ها به‌ترتیب روی سررسیدهای جدید می‌نشینند؛
+            // هر رکوردی که اتفاقاً روی همان سررسید قبلی خودش بماند، یادآور و پیوستش را حفظ می‌کند.
+            val sameDateIndex = editable.indexOfFirst { it.dateEpochDay == dueByNo.getValue(number) }
+            val existing = if (sameDateIndex >= 0) editable.removeAt(sameDateIndex) else editable.removeFirstOrNull()
+            val keepReminder = existing != null && originalNumbers[existing.id] == number
+            // شناسهٔ قسط‌های موجود ثابت می‌ماند. برای قسط تازه، ابتدا شمارهٔ بعد از بزرگ‌ترین شناسهٔ فعلی
+            // انتخاب می‌شود تا حتی اگر قسط‌های میانی حذف شده باشند با رکورد دیگری برخورد نکند.
+            val id = existing?.id ?: run {
+                var candidate = "$loanId-q$nextSuffix"
+                while (candidate in allIds || candidate in addedIds) { nextSuffix++; candidate = "$loanId-q$nextSuffix" }
+                nextSuffix++
+                candidate.also { addedIds += it }
+            }
+            if (existing == null) added++
+            keepIds += id
+            save += unpaidEntry(
+                templateId = group.installments.firstOrNull()?.templateId,
+                existing = existing, id = id, loanId = loanId, number = number, count = count,
+                name = name, lender = lender, category = category, note = note, principal = principal,
+                amount = amount, due = dueByNo.getValue(number), remind = draft.remind, keepReminder = keepReminder,
+                nowMillis = nowMillis, zone = zone
+            )
+        }
+        val removeIds = group.installments.filter { !it.done && it.id !in keepIds }.map { it.id }
+        return LoanEditPlan(save = save, removeIds = removeIds, keptPaidCount = paidByNo.size, addedCount = added)
+    }
+
     /** گروه‌بندی اقساط بر اساس شناسه وام؛ مرتب‌سازی بر اساس نزدیک‌ترین سررسید */
     fun groups(entries: List<Entry>, templateId: String): List<LoanGroup> =
         entries.filter { it.templateId == templateId && it.templateId != null }.groupBy { entry ->
@@ -163,7 +330,8 @@ object LoanInsights {
             val sorted = list.sortedWith(compareBy<Entry> { it.dateEpochDay }.thenBy { fieldOf(it, F_NUMBER).toIntOrNull() ?: 0 }.thenBy { it.createdMillis })
             val head = sorted.first()
             val count = fieldOf(head, F_COUNT).toIntOrNull() ?: 0
-            val amount = head.amount ?: sorted.mapNotNull { it.amount }.firstOrNull() ?: 0.0
+            // مبلغ قسط جاری = مبلغ نخستین قسط پرداخت‌نشده؛ پس از ویرایش، اقساط پرداخت‌شده مبلغ تاریخی خود را نگه می‌دارند.
+            val amount = sorted.firstOrNull { !it.done }?.amount ?: head.amount ?: sorted.mapNotNull { it.amount }.firstOrNull() ?: 0.0
             val explicitCount = if (count > 0) count else sorted.size
             val total = amount * explicitCount
             LoanGroup(
